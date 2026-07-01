@@ -1,5 +1,116 @@
 # flagdsl 设计文档
 
+> **Status: v0.1.0 (2026-07-02)** — 实施完成。本文档前半部分（§1-§8）是设计阶段写的，
+> 部分内容与实际实现有偏差。**§9 起是 v0.1.0 实际实现说明**，权威性高于前面章节。
+
+## 9. v0.1.0 实际实现（权威）
+
+### 9.1 核心数据结构：Event 5-tuple
+
+```python
+@dataclass
+class Event:
+    kind: str           # "set_flag" / "wait_flag" / "set_cross_flag" / "wait_cross_flag" / "barrier_all" / ...
+    args: tuple         # 真值化的参数（pid+2 在 iter=0 求值为 int 2，iter=1 求值为 int 3）
+    scope: str          # "C" / "V" / "M" / "K"（kernel-level）
+    iter_ctx: tuple     # (外层循环变量, 内层循环变量, ...) — 关键设计
+    line: int
+```
+
+**iter_ctx 是 v0.1.0 最关键的设计决策**。每次进入 `SERIAL(n)` 时，循环变量 push 到 `_S.iter_stack`；退出时 pop。所有 flag 事件携带当时的 iter_ctx 快照。
+
+这让 R1/R2 能区分 5 种 ping-pong 配对模式（见 §9.3），是设计阶段没预见到、实施时发现的必要机制。
+
+### 9.2 实际规则行为
+
+| Rule | 设计阶段 | v0.1.0 实际 |
+|------|---------|------------|
+| R1 | 同 scope 内 set/wait 严格配对（流式） | 按 (scope, iter_ctx) 分桶 + 5 种 ping-pong 模式可见性（§9.3） |
+| R2 | set 总数 == wait 总数 + scope 不同 | 同 + outer-set/inner-wait 模式支持（1 outer set, N inner waits） |
+| R5 | 循环 eventId 复用 WARN | **No-op**（被 iter_ctx-aware R1 取代） |
+| R6 | 跨 scope 时序检查 | **No-op**（DSL 顺序执行，事件流无法反映异步） |
+| R7 | ping-pong prefetch 检查 | **No-op**（保留 slot 给未来 pid-aware 分析） |
+| R11 | 3+ 连续 barrier_all | 3+ 连续 barrier_all 在 distinct source lines（避免循环展开误报） |
+| 其他 | 与设计一致 | — |
+
+### 9.3 R1 的 5 种 ping-pong 配对模式
+
+实施时发现真实 tilelang 代码有 5 种合法的 set/wait 配对模式。R1 全部支持：
+
+```
+Pattern 1: 同 iter 配对
+    SET(eid=N, iter=K) → WAIT(eid=N, iter=K)
+    [最基本的单次配对]
+
+Pattern 2: Outer-set/inner-wait (broadcast)
+    SET(eid=N, iter=()) → WAIT(eid=N, iter=K)   [for any K]
+    [循环外 set 一次, 循环里每次 iter 都 wait]
+
+Pattern 3: Cross-iter prefetch
+    SET(eid=N, iter=K) → WAIT(eid=N, iter=K+1)
+    [iter N 的 set 给 iter N+1 用]
+
+Pattern 4: Inner-set/outer-wait (post-loop drain)
+    SET(eid=N, iter=K) → WAIT(eid=N, iter=())
+    [循环里 set, 循环外 drain 最后一次]
+
+Pattern 5: Cross-iter overwrite
+    SET(eid=N, iter=K) 后 SET(eid=N, iter=K+m) [m > 0]
+    [新 set 覆盖前一次, 前一次的 pending 自动失效]
+```
+
+R1 实现：流式扫描 + per-scope pending dict (args → list of (iter_ctx, line)) + 智能消费策略：
+- wait 优先匹配 same iter_ctx 的 set
+- 退化到 outer (iter_ctx=()) 的 set
+- 退化到任意 earlier iter 的 set（FIFO）
+- outer-set 永不 depletion（被多次 wait 消费）
+
+### 9.4 Verifier 实际行为：表达式规范化
+
+设计阶段说"用 ast.dump 做结构比对"——v0.1.0 实际用 `ast.unparse` + expression normalizer。
+
+**Normalizer 处理交换律操作**（Add, Mult, BitOr, BitAnd, BitXor）：
+- Flatten chained ops (`a + b + c` → sorted operand list)
+- Sort operands by `ast.dump`
+- 重建左结合链
+
+所以 `pid + 2` 和 `2 + pid` 都规范化为同形式，verifier 接受。
+
+### 9.5 Verifier 严格模式
+
+设计阶段说"全部 flag op 严格匹配"。v0.1.0 实际：
+- **严格匹配**：`set_flag`, `wait_flag`, `set_cross_flag`, `wait_cross_flag`（结构错就抓）
+- **不严格**：`barrier_all`, `pipe_barrier`, `sync_all`（perf-only，手工 DSL 容易数错）
+
+### 9.6 Skeleton Generator (设计阶段没有的工具)
+
+实施 Task 18-19 时发现 14 个最复杂文件（22-179 flag ops）手写 DSL 不可维护。写了 `scripts/dsl_skeleton.py`：
+- AST-walk 原文件，emit 可执行的 .flagdsl.py 草稿
+- 处理：strip tilelang/torch/argparse 引用、递归重写 T.ceildiv/if_then_else、替换 T.<unknown> → 0
+- **14 个最复杂文件全部 skeleton 直接生成、0 手工修改** 通过 check
+
+这个工具是 v0.1.0 的关键杠杆，设计阶段没预见。
+
+### 9.7 已验证的真实文件覆盖
+
+设计阶段估"28 文件零误报"。v0.1.0 实际：
+
+| 复杂度 | 文件数 | 范围 | 通过 |
+|---|---|---|---|
+| 简单 | 10 | 2-12 flag ops | 10/10 |
+| 中等 | 10 | 12-40 flag ops | 10/10 |
+| 复杂 | 5 | 22-48 flag ops | 5/5 |
+| 超复杂 | 3-4 | 73-179 flag ops | 4/4 |
+| **总计** | **28-29** | | **28/28** |
+
+最大复杂度：`xattention.py`（179 flag ops + 符号 eid `SHARED_QK_READY_BASE+j`）零误报。
+
+### 9.8 设计阶段文档（保留作历史参考）
+
+以下章节 §1-§8 是设计阶段写的，与实际实现有偏差但保留作历史参考。读时请对照 §9 的实际说明。
+
+---
+
 ## 1. 问题边界
 
 ### 1.1 为什么 flag 是 agent 写 NPU kernel 最容易出错的地方

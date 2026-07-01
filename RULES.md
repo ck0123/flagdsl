@@ -1,19 +1,53 @@
 # 检查规则集
 
-每条规则按以下格式描述：**语义 / 反例 / 误报边界 / 实现要点**。
+> **Status: v0.1.0 (2026-07-02)** — 13 条规则中 10 条活跃，3 条 no-op（详见每条说明）。
+> 每条规则的"实际行为"小节是权威说明，覆盖设计阶段的初始描述。
+
+每条规则按以下格式描述：**语义 / 反例 / 误报边界 / 实现要点 / v0.1.0 实际行为**。
 
 规则分层：
 
 - **Layer 1 语法契约**：硬错必报（R1–R4）
-- **Layer 2 循环顺序**：异步管道陷阱（R5–R7）
+- **Layer 2 循环顺序**：~~异步管道陷阱（R5–R7）~~ → R5/R6/R7 在 v0.1.0 全部 no-op（见各条说明）
 - **Layer 3 地址资源**：数据踩踏（R8–R10）
 - **Layer 4 风格可疑**：建议性（R11–R13）
+
+---
+
+## v0.1.0 实际规则矩阵
+
+| Rule | 设计阶段定位 | v0.1.0 实际 | 触发条件 |
+|------|------------|-----------|---------|
+| R1 | ERROR 同 scope 配对 | ERROR + 5 种 ping-pong 模式 | wait 找不到匹配 set（按可见性规则） |
+| R2 | ERROR 跨 scope 配对 | ERROR + outer-set/inner-wait | set/wait count 不匹配 / 同 scope 锁死 / 全空 |
+| R3 | WARN pipe 字面量 | WARN + typo 建议 | pipe 不在 {fix,mte1,mte2,mte3,m,v,s} |
+| R4 | WARN eventId 范围 | WARN | eventId 不在 [0, 31] |
+| **R5** | WARN 循环交替 | **NO-OP** | 被 iter_ctx-aware R1 取代 |
+| **R6** | ERROR 跨 scope 时序 | **NO-OP** | DSL 顺序执行无法反映异步 |
+| **R7** | INFO ping-pong | **NO-OP** | 保留 slot |
+| R8 | ERROR 地址重叠 | ERROR | annotate_address 区间相交 |
+| R9 | WARN 混合 annotate | WARN | 同 hw scope 内部分 buffer 有 offset 部分没有 |
+| R10 | WARN 容量溢出 | WARN | scope 总 bytes > 硬件容量 |
+| R11 | WARN 过度 barrier | WARN（distinct source lines） | 3+ 连续 barrier_all 在不同源码行 |
+| R12 | ERROR 死 wait | ERROR | wait 引用的 eventId 在整个 kernel 没人 set |
+| R13 | WARN scope 嵌套 | WARN | T.Scope 在自身内重入 |
 
 ---
 
 ## Layer 1 语法契约
 
 ### R1 [set/wait 配对]
+
+**v0.1.0 实际行为**：按 (scope, iter_ctx) 分桶 + 5 种 ping-pong 模式可见性。
+- wait 优先匹配 same iter_ctx 的 set
+- 退化到 outer (iter_ctx=()) 的 set（broadcast）
+- 退化到任意 earlier iter 的 set（cross-iter prefetch, FIFO）
+- outer-set 永不 depletion（被多次 wait 消费）
+- 同 iter 内重复 set 同 args 是 bug（无 intervening wait）
+- 跨 iter 同 args 新 set 覆盖旧 set 的 pending（自动失效）
+
+详见 DESIGN.md §9.3。
+
 
 **语义**：每个 `wait_flag(src, dst, eid)` 必须在同一 scope 内存在前驱 `set_flag(src, dst, eid)`；每个 `set_flag(src, dst, eid)` 必须有对应 wait（allowlist 例外）。
 
@@ -139,6 +173,11 @@ T.set_flag("mte2", "m", 100)  # ← WARN：eventId 超出硬件范围
 
 ### R5 [循环 eventId 交替]
 
+**v0.1.0 实际行为：NO-OP**。
+设计阶段规划为循环 eventId 复用检测，但实施 iter_ctx 后，R1 已经能精确分析每个 iter 独立配对，R5 的"循环启发式"完全多余。保留规则 ID 占位，但不报任何违规。
+
+
+
 **语义**：`for` 循环里复用同一 eventId 时，迭代内必须严格 `set → wait → set → wait` 交替，不能连续两个相同方向。
 
 **反例**：
@@ -175,6 +214,11 @@ for i in T.serial(N):
 ---
 
 ### R6 [循环跨核 eventId 时序]
+
+**v0.1.0 实际行为：NO-OP**。
+设计阶段规划为跨 scope 异步时序检查，但 DSL 是顺序执行（C scope 全部跑完再 V scope），事件流无法反映真实硬件的 C/V 并发。R2 的 count + scope-difference 检查能覆盖主要场景，R6 保留 slot 给未来 pid-aware 分析。
+
+
 
 **语义**：跨 scope 的 `set_cross_flag(eid)` + `wait_cross_flag(eid)`，循环里 set 必须在上一轮 wait 之后。
 
@@ -216,6 +260,11 @@ for _k in T.serial(T.ceildiv(seq_len, block_N)):
 ---
 
 ### R7 [ping-pong 安全]
+
+**v0.1.0 实际行为：NO-OP**。
+设计阶段规划为 ping-pong prefetch 检查。实施 iter_ctx 后被 R1 的 5 种模式覆盖。保留 slot。
+
+
 
 **语义**：检测 `pid = i % 2`、`next_pid = (i + 1) % 2` 模式时，验证 next_pid 的 set 在当前 pid 的 wait 之前发出（异步发射前提）。
 
