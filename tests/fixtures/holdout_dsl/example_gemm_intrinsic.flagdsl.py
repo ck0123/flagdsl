@@ -58,7 +58,12 @@ def matmul(M, N, K, block_M, block_N, block_K, K_L1, S1, S2, dtype, accum_dtype)
                     WAIT_FLAG('m', 'fix', 0)
                     SET_FLAG('fix', 'm', 0)
             pass  # stripped: clear_flag()
-    main()  # auto-invoke to trigger flag recording
+    try: init_flag()  # invoke direct decorated child
+    except Exception: pass  # tolerate scope/arg mismatches
+    try: clear_flag()  # invoke direct decorated child
+    except Exception: pass  # tolerate scope/arg mismatches
+    try: main(1, 1, 1)  # invoke direct decorated child
+    except Exception: pass  # tolerate scope/arg mismatches
 func = matmul(M, N, K, 128, 256, 64, 256, 2, 2)
 pass  # stripped: print(func.get_kernel_source())
 pass  # stripped: torch.manual_seed(0)
@@ -75,3 +80,7 @@ pass  # stripped: print(f'tilelang time: {tilelang_time} ms')
 pass  # stripped: print(f'torch time: {torch_time} ms')
 pass  # stripped: torch.testing.assert_close(c, ref_c, rtol=0.01, atol=0.01)
 pass  # stripped: print('Kernel Output Match!')
+
+# Auto-invoke decorated functions to trigger flag recording
+try: matmul(1, 1, 1, 1, 1, 1, 1, 1, 1)  # auto-invoke (decorated, top-level)
+except Exception: pass  # tolerate placeholder arg mismatches

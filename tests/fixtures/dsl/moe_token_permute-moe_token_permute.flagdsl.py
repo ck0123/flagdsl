@@ -1,5 +1,8 @@
 from flagdsl.builtins import *
+import os
+import sys
 
+PASS_CONFIGS_EXPERT = 1  # placeholder (orig used stripped module)
 def _build_fused_permute_kernel(num_tokens, topK, hidden_size, E, padded_E, out_len, num_experts, actual_cores, chunk_size, tokens_per_core, TILE_H, n_htiles, dtype, idx_dtype):
     ws_total = actual_cores * num_experts
     HALF_H = TILE_H // 2
@@ -20,7 +23,6 @@ def _build_fused_permute_kernel(num_tokens, topK, hidden_size, E, padded_E, out_
             with SCOPE('V'):
                 for e in PIPELINED(num_experts):
                     hist_ub[0, e] = 0
-                pass  # stripped copy
                 SET_FLAG('mte2', 'v', 2)
                 WAIT_FLAG('mte2', 'v', 2)
                 for i in PIPELINED(chunk_size):
@@ -31,11 +33,9 @@ def _build_fused_permute_kernel(num_tokens, topK, hidden_size, E, padded_E, out_
                         hist_ub[0, expert] = hist_ub[0, expert] + 1
                 SET_FLAG('v', 'mte3', 2)
                 WAIT_FLAG('v', 'mte3', 2)
-                pass  # stripped copy
                 SET_FLAG('mte3', 'mte2', 2)
                 WAIT_FLAG('mte3', 'mte2', 2)
                 SYNC_ALL()
-                pass  # stripped copy
                 SET_FLAG('mte2', 'v', 3)
                 WAIT_FLAG('mte2', 'v', 3)
                 running_ub[0] = 0
@@ -65,7 +65,7 @@ def _build_fused_permute_kernel(num_tokens, topK, hidden_size, E, padded_E, out_
                     pro_h_off = 0 + vid * HALF_H
                     WAIT_FLAG('mte3', 'mte2', 0)
                     if pro_src < num_tokens:
-                        pass  # stripped copy
+                        pass
                     SET_FLAG('mte2', 'v', 0)
                     SET_FLAG('mte2', 'mte3', 10)
                 for i in SERIAL(total_iters):
@@ -85,7 +85,7 @@ def _build_fused_permute_kernel(num_tokens, topK, hidden_size, E, padded_E, out_
                     if has_next:
                         WAIT_FLAG('mte3', 'mte2', nxt)
                         if next_src < num_tokens:
-                            pass  # stripped copy
+                            pass
                         SET_FLAG('mte2', 'v', nxt)
                         SET_FLAG('mte2', 'mte3', nxt + 10)
                     WAIT_FLAG('mte2', 'v', cur)
@@ -96,17 +96,23 @@ def _build_fused_permute_kernel(num_tokens, topK, hidden_size, E, padded_E, out_
                             WAIT_FLAG('mte2', 's', 4)
                             wp_ub[0] = sio_chunk_ub[0, cur_base + k]
                             if wp_ub[0] < out_len:
-                                pass  # stripped copy
+                                pass
                     SET_FLAG('v', 'mte3', cur)
                     WAIT_FLAG('v', 'mte3', cur)
                     SET_FLAG('mte3', 'mte2', cur)
                 pass  # stripped: clear_flag()
                 SET_FLAG('v', 'mte3', 2)
                 WAIT_FLAG('v', 'mte3', 2)
-                pass  # stripped copy
                 SET_FLAG('mte3', 'mte2', 2)
                 WAIT_FLAG('mte3', 'mte2', 2)
-        moe_token_permute()  # auto-invoke to trigger flag recording
+        try: init_flag()  # invoke direct decorated child
+        except Exception: pass  # tolerate scope/arg mismatches
+        try: clear_flag()  # invoke direct decorated child
+        except Exception: pass  # tolerate scope/arg mismatches
+        try: moe_token_permute(1, 1, 1, 1, 1)  # invoke direct decorated child
+        except Exception: pass  # tolerate scope/arg mismatches
+    try: _build(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1)  # invoke direct decorated child
+    except Exception: pass  # tolerate scope/arg mismatches
 def _compile_fused(num_tokens, topK, hidden_size, E, out_len, num_experts, NUM_CORES, TILE_H, dtype, idx_dtype):
     actual_cores = min(NUM_CORES, max(1, num_tokens))
     tokens_per_core = math.ceil(num_tokens / actual_cores)
@@ -126,6 +132,9 @@ def test_permute_parameterized(pt_dtype, tl_dtype_str):
     num_experts = 4
     all_passed = True
     pass  # stripped: print('>>> Test case 1: Standard Forward test')
+    tokens = 1  # placeholder (orig used stripped module)
+    indices = 1  # placeholder (orig used stripped module)
+    (npu_permuted, npu_sorted_idx) = 1  # placeholder (orig used stripped module)
     tl_op = MoeTokenPermute(num_tokens=num_tokens, topK=topk, hidden_size=hidden_size, num_experts=num_experts, dtype=tl_dtype_str)
     (tl_permuted, tl_sorted_idx) = tl_op(tokens, indices.view(-1))
     pass  # stripped: torch.testing.assert_close(tl_permuted, npu_permuted)
@@ -135,6 +144,9 @@ def test_permute_parameterized(pt_dtype, tl_dtype_str):
     all_passed = False
     pass  # stripped: print('\n>>> Test case 2: Clip test with truncation')
     num_out_tokens = 10
+    tokens_clip = 1  # placeholder (orig used stripped module)
+    indices_clip = 1  # placeholder (orig used stripped module)
+    (npu_permuted_clip, npu_sorted_idx_clip) = 1  # placeholder (orig used stripped module)
     tl_op_clip = MoeTokenPermute(num_tokens=num_tokens, topK=topk, hidden_size=hidden_size, num_experts=num_experts, num_out_tokens=num_out_tokens, dtype=tl_dtype_str)
     (tl_permuted_clip, tl_sorted_idx_clip) = tl_op_clip(tokens_clip, indices_clip.view(-1))
     pass  # stripped: torch.testing.assert_close(tl_permuted_clip, npu_permuted_cl
@@ -143,6 +155,7 @@ def test_permute_parameterized(pt_dtype, tl_dtype_str):
     pass  # stripped: print(f'    [FAILED] {tl_dtype_str.upper()} Clip truncation 
     all_passed = False
 def test_permute():
+    dtypes_to_test = 1  # placeholder (orig used stripped module)
     overall_passed = True
     for (pt_type, tl_type_str) in dtypes_to_test:
         passed = test_permute_parameterized(pt_dtype=pt_type, tl_dtype_str=tl_type_str)
@@ -154,4 +167,8 @@ def test_permute():
     else:
         pass  # stripped: print('Test failed! The precision is not correct!')
     pass  # stripped: print(f"{'=' * 60}")
+
+# Auto-invoke decorated functions to trigger flag recording
+try: _build_fused_permute_kernel(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1)  # auto-invoke (contains nested decorated)
+except Exception: pass  # tolerate placeholder arg mismatches
 

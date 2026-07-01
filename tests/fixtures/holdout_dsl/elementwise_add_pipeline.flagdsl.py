@@ -42,7 +42,12 @@ def vec_add_pipeline(M, N, block_M, block_N, sub_M, dtype):
                 WAIT_FLAG('v', 'mte3', cur)
                 SET_FLAG('mte3', 'mte2', cur)
             pass  # stripped: clear_flag()
-    main()  # auto-invoke to trigger flag recording
+    try: init_flag()  # invoke direct decorated child
+    except Exception: pass  # tolerate scope/arg mismatches
+    try: clear_flag()  # invoke direct decorated child
+    except Exception: pass  # tolerate scope/arg mismatches
+    try: main(1, 1, 1)  # invoke direct decorated child
+    except Exception: pass  # tolerate scope/arg mismatches
 func = vec_add_pipeline(M, N, 128, 128, 32)
 pass  # stripped: torch.manual_seed(0)
 a = 1  # placeholder (orig used stripped module)
@@ -55,3 +60,7 @@ pass  # stripped: torch.set_printoptions(threshold=float('inf'), sci_mode=Fals
 ref_c = a + b
 pass  # stripped: torch.testing.assert_close(c, ref_c, rtol=0.01, atol=0.01)
 pass  # stripped: print('Kernel Output Match!')
+
+# Auto-invoke decorated functions to trigger flag recording
+try: vec_add_pipeline(1, 1, 1, 1, 1)  # auto-invoke (decorated, top-level)
+except Exception: pass  # tolerate placeholder arg mismatches

@@ -51,6 +51,15 @@ class DSLEmitter(ast.NodeVisitor):
     def __init__(self):
         self.lines = []
         self.indent = 0
+        # Track function nesting to handle nested @T.prim_func.
+        # When a decorated function is nested (e.g. moe_token_permute inside
+        # _build inside _build_fused_permute_kernel), we cannot just call it
+        # directly — we must invoke the outermost wrapper.
+        # func_stack: list of (name, has_decorators, indent_at_def)
+        self.func_stack = []
+        # pending_invocations: list of strings to emit at end of module
+        # (one per top-level decorated function)
+        self.pending_invocations = []
 
     def emit(self, text):
         self.lines.append("    " * self.indent + text)
@@ -63,6 +72,12 @@ class DSLEmitter(ast.NodeVisitor):
         self.emit("")
         for stmt in node.body:
             self.visit(stmt)
+        # Emit deferred invocations for top-level decorated functions
+        if self.pending_invocations:
+            self.emit("")
+            self.emit("# Auto-invoke decorated functions to trigger flag recording")
+            for inv in self.pending_invocations:
+                self.emit(inv)
 
     def visit_Import(self, node):
         pass  # strip
@@ -188,28 +203,82 @@ class DSLEmitter(ast.NodeVisitor):
                 return
         # Other with blocks: strip
 
+    def _has_decoration(self, node):
+        """True if function has @T.prim_func, @T.macro, @tilelang.jit, etc."""
+        for d in node.decorator_list:
+            if isinstance(d, ast.Attribute):
+                if d.attr in {"prim_func", "macro"}:
+                    return True
+            elif isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute):
+                if d.func.attr in {"prim_func", "macro", "jit"}:
+                    return True
+            elif isinstance(d, ast.Name) and d.id in {"jit"}:
+                return True
+            elif isinstance(d, ast.Call) and isinstance(d.func, ast.Name) and d.func.id == "jit":
+                return True
+        return False
+
     def visit_FunctionDef(self, node):
-        # Strip decorators, drop type annotations
-        is_prim_func = any(
-            (isinstance(d, ast.Attribute) and d.attr == "prim_func")
-            or (isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute) and d.func.attr == "prim_func")
-            or (isinstance(d, ast.Name) and d.id in {"jit"})
-            or (isinstance(d, ast.Call) and isinstance(d.func, ast.Name) and d.func.id == "jit")
-            for d in node.decorator_list
-        )
-        # Drop all decorators. Strip argument annotations.
-        # For defaults: rewrite any T.xxx in default values via _unparse_expr.
-        args_list = []
-        for a in node.args.args:
-            args_list.append(a.arg)
-        # positional args with defaults
+        # Strip decorators, drop type annotations.
+        is_decorated = self._has_decoration(node)
+        is_top_level = not self.func_stack
+
+        # Strip argument annotations
+        args_list = [a.arg for a in node.args.args]
         args_repr = ", ".join(args_list)
         self.emit(f"def {node.name}({args_repr}):")
+
         self.indent += 1
+        # Push onto func_stack so nested functions know their parent context
+        self.func_stack.append((node.name, is_decorated))
         self._visit_block(node.body)
+
+        # After visiting body, check if any *direct child* function in the body
+        # is decorated. If so, emit a try-call to it at the end of THIS function's
+        # body so when this function is invoked, the decorated child runs too.
+        # This handles nested @T.prim_func / @tilelang.jit patterns.
+        direct_children_decorated = []
+        for sub in node.body:
+            if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef)) and self._has_decoration(sub):
+                direct_children_decorated.append(sub)
+
+        for child in direct_children_decorated:
+            n_args = len(child.args.args)
+            n_defaults = len(child.args.defaults)
+            n_required = max(0, n_args - n_defaults)
+            placeholders = ", ".join(["1"] * n_required)
+            self.emit(f"try: {child.name}({placeholders})  # invoke direct decorated child")
+            self.emit("except Exception: pass  # tolerate scope/arg mismatches")
+
+        self.func_stack.pop()
         self.indent -= 1
-        if is_prim_func:
-            self.emit(f"{node.name}()  # auto-invoke to trigger flag recording")
+
+        # Top-level scheduling (deferred to module end):
+        # 1. Top-level decorated function → invoke directly
+        # 2. Top-level non-decorated function containing nested decorated → invoke
+        #    the wrapper to trigger the chain
+        if is_top_level:
+            should_invoke = False
+            if is_decorated:
+                should_invoke = True
+            else:
+                # Check if any descendant function in body is decorated
+                for sub in ast.walk(node):
+                    if sub is node:
+                        continue
+                    if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef)) and self._has_decoration(sub):
+                        should_invoke = True
+                        break
+            if should_invoke:
+                n_args = len(node.args.args)
+                n_defaults = len(node.args.defaults)
+                n_required = max(0, n_args - n_defaults)
+                placeholders = ", ".join(["1"] * n_required)
+                label = "decorated, top-level" if is_decorated else "contains nested decorated"
+                self.pending_invocations.append(
+                    f"try: {node.name}({placeholders})  # auto-invoke ({label})"
+                )
+                self.pending_invocations.append("except Exception: pass  # tolerate placeholder arg mismatches")
 
     def visit_AsyncFunctionDef(self, node):
         self.visit_FunctionDef(node)

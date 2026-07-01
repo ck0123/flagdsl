@@ -123,7 +123,8 @@ def sparse_attention_fwd(heads, dim, tail_dim, topk, workspace_block_num, kv_str
             BARRIER_ALL()
             BARRIER_ALL()
             SET_CROSS_FLAG('MTE3', 8)
-    main()  # auto-invoke to trigger flag recording
+    try: main(1, 1, 1, 1, 1, 1, 1, 1)  # invoke direct decorated child
+    except Exception: pass  # tolerate scope/arg mismatches
 def ref_sparse_attention_fwd_interface_gqa(q, kv, indices, q_start_index_s, kv_stride, sm_scale, is_casual):
     q = q.float()
     kv = kv.float()
@@ -177,3 +178,7 @@ ref_output = ref_sparse_attention_fwd_interface_gqa(q, kv, indices, q_start_s_in
 pass  # stripped: torch.npu.synchronize()
 pass  # stripped: torch.testing.assert_close(ref_output, output, rtol=0.01, at
 pass  # stripped: print('Test Passed!')
+
+# Auto-invoke decorated functions to trigger flag recording
+try: sparse_attention_fwd(1, 1, 1, 1, 1, 1)  # auto-invoke (decorated, top-level)
+except Exception: pass  # tolerate placeholder arg mismatches

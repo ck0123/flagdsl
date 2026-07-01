@@ -118,7 +118,8 @@ def sparse_attention_fwd(heads, dim, tail_dim, topk, kv_stride, kv_group, sm_sca
                         BARRIER_ALL()
                     BARRIER_ALL()
                     BARRIER_ALL()
-    main()  # auto-invoke to trigger flag recording
+    try: main(1, 1, 1, 1, 1, 1, 1, 1, 1)  # invoke direct decorated child
+    except Exception: pass  # tolerate scope/arg mismatches
 func = sparse_attention_fwd(heads=128, dim=512, tail_dim=64, topk=2048, kv_stride=1)
 def ref_sparse_attention_fwd_interface(q, kv, indices, q_start_index_s, kv_stride, sm_scale, is_casual):
     q = q.float()
@@ -170,3 +171,7 @@ pass  # stripped: torch.npu.synchronize()
 pass  # stripped: print(f'obviously cmp ref and out, ref:{ref_output}, out:{ou
 pass  # stripped: torch.testing.assert_close(ref_output, output, rtol=0.01, at
 pass  # stripped: print('Test Passed!')
+
+# Auto-invoke decorated functions to trigger flag recording
+try: sparse_attention_fwd(1, 1, 1, 1, 1)  # auto-invoke (decorated, top-level)
+except Exception: pass  # tolerate placeholder arg mismatches
