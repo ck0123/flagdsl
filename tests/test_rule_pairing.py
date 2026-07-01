@@ -76,6 +76,28 @@ def test_r1_strict_catches_loop_iter_eid_mismatch():
     assert any(v.rule_id == "R1" for v in vs)
 
 
+def test_r1_outer_set_visible_to_inner_iter_waits():
+    """Critical real-world pattern: set_flag(0) issued ONCE outside the loop,
+    then each iteration waits it. This is legal prefetch-init semantics.
+    Without outer-set visibility, R1 would falsely flag this."""
+    events = [
+        _ev("set_flag", ("mte2", "m", 0), "C", 1, iter_ctx=()),    # outer
+        _ev("wait_flag", ("mte2", "m", 0), "C", 2, iter_ctx=(0,)),  # iter 0
+        _ev("wait_flag", ("mte2", "m", 0), "C", 3, iter_ctx=(1,)),  # iter 1
+    ]
+    vs = R1_SetWaitPair().check(events, {}, {})
+    assert vs == [], f"expected outer-set/inner-wait to pass, got: {vs}"
+
+
+def test_r1_outer_set_must_be_consumed_at_least_once():
+    """If outer set is never waited anywhere, R1 should flag it."""
+    events = [
+        _ev("set_flag", ("mte2", "m", 0), "C", 1, iter_ctx=()),    # outer, never waited
+    ]
+    vs = R1_SetWaitPair().check(events, {}, {})
+    assert any(v.rule_id == "R1" for v in vs)
+
+
 # ---- R2: cross_flag must pair across different scopes ----
 
 def test_r2_passes_cross_scope_pair():

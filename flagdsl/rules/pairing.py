@@ -24,42 +24,72 @@ class R1_SetWaitPair(Rule):
     id = "R1"
 
     def check(self, events, buffers, address_map):
-        # Bucket by (scope, iter_ctx)
-        buckets = defaultdict(list)
-        for e in events:
-            if e.kind in ("set_flag", "wait_flag"):
-                key = (e.scope, e.iter_ctx)
-                buckets[key].append(e)
+        """Stream-scan events in order, tracking set_flag pending state per
+        (scope, iter_ctx). Outer (iter_ctx=()) sets remain visible to inner
+        iterations; inner sets are scoped to their iter_ctx.
+
+        Concretely: when we see wait_flag(args, scope, iter_ctx), we look for
+        a pending set with same args at:
+          1. (scope, iter_ctx) — same iter
+          2. (scope, ()) — outer (loop-less) context
+        If found, consume (prefer same-iter; outer remains for future iters).
+        """
+        # pending[(scope, iter_ctx)][args] = line
+        pending = defaultdict(dict)
+        # outer_residual: track which (scope, args) are outer sets, so we don't
+        # error on them at end-of-stream (they may be consumed by future iters
+        # that we don't see in this analysis pass).
+        outer_sets = defaultdict(dict)  # (scope, ()) -> {args: line}
+        # outer_consumed: which outer sets have been matched by a wait anywhere
+        outer_consumed = set()  # (scope, args)
 
         vs = []
-        for (scope, itc), bucket_events in buckets.items():
-            pending = {}  # (src, dst, eid) -> line
-            for e in bucket_events:
-                if e.kind == "set_flag":
-                    if e.args in pending:
+        for e in events:
+            if e.kind == "set_flag":
+                key = (e.scope, e.iter_ctx)
+                if e.args in pending[key]:
+                    vs.append(Violation(
+                        rule_id="R1", severity=Severity.ERROR, line=e.line,
+                        message=f"set_flag{e.args} at L{pending[key][e.args]} already pending in "
+                                f"scope={e.scope} iter={e.iter_ctx}, second set at L{e.line} without "
+                                f"intervening wait",
+                        suggestion="insert wait_flag or remove duplicate set_flag"))
+                pending[key][e.args] = e.line
+                if not e.iter_ctx:
+                    outer_sets[(e.scope, ())][e.args] = e.line
+            elif e.kind == "wait_flag":
+                key = (e.scope, e.iter_ctx)
+                # Prefer same-iter set
+                if e.args in pending[key]:
+                    del pending[key][e.args]
+                # Fall back to outer (loop-less) set
+                elif not e.iter_ctx and e.args in pending[(e.scope, ())]:
+                    del pending[(e.scope, ())][e.args]
+                elif e.iter_ctx and e.args in outer_sets[(e.scope, ())]:
+                    outer_consumed.add((e.scope, e.args))
+                else:
+                    vs.append(Violation(
+                        rule_id="R1", severity=Severity.ERROR, line=e.line,
+                        message=f"wait_flag{e.args} at L{e.line} has no preceding set_flag "
+                                f"in scope={e.scope} iter={e.iter_ctx} (and no outer set visible)",
+                        suggestion=f"add set_flag{e.args} before this wait"))
+
+        # Residual pending: same-iter sets that were never consumed
+        for (scope, itc), args_map in pending.items():
+            for args, line in args_map.items():
+                if itc:  # inner iter set never consumed
+                    vs.append(Violation(
+                        rule_id="R1", severity=Severity.ERROR, line=line,
+                        message=f"set_flag{args} at L{line} in scope={scope} iter={itc} "
+                                f"has no matching wait_flag",
+                        suggestion=f"add wait_flag{args} or wrap in same iter_ctx"))
+                else:  # outer set — must be consumed by at least one wait
+                    if (scope, args) not in outer_consumed:
                         vs.append(Violation(
-                            rule_id="R1", severity=Severity.ERROR, line=e.line,
-                            message=f"set_flag{e.args} at L{pending[e.args]} already pending in "
-                                    f"scope={scope} iter={itc}, second set at L{e.line} without "
-                                    f"intervening wait",
-                            suggestion="insert wait_flag or remove duplicate set_flag"))
-                    pending[e.args] = e.line
-                elif e.kind == "wait_flag":
-                    if e.args not in pending:
-                        vs.append(Violation(
-                            rule_id="R1", severity=Severity.ERROR, line=e.line,
-                            message=f"wait_flag{e.args} at L{e.line} has no preceding set_flag "
-                                    f"in scope={scope} iter={itc}",
-                            suggestion=f"add set_flag{e.args} before this wait"))
-                    else:
-                        del pending[e.args]
-            # Bucket end: all pending must be consumed
-            for args, line in pending.items():
-                vs.append(Violation(
-                    rule_id="R1", severity=Severity.ERROR, line=line,
-                    message=f"set_flag{args} at L{line} in scope={scope} iter={itc} "
-                            f"has no matching wait_flag",
-                    suggestion=f"add wait_flag{args} or wrap in same iter_ctx"))
+                            rule_id="R1", severity=Severity.ERROR, line=line,
+                            message=f"set_flag{args} at L{line} in scope={scope} (outer) "
+                                    f"has no matching wait_flag",
+                            suggestion=f"add wait_flag{args}"))
         return vs
 
 
