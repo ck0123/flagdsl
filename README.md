@@ -1,4 +1,4 @@
-# npu-ast-flag-check
+# flagdsl
 
 Static checker for Ascend NPU tilelang kernel flag/sync bugs.
 
@@ -82,7 +82,7 @@ Key design: **iter_ctx** tracks loop iteration in every event. This enables:
 ## Repository
 
 ```
-npu-ast-flag-check/
+flagdsl/
 ├── flagdsl/              # Public package (agent imports this)
 │   ├── api.py            # check() entry point
 │   ├── builtins.py       # SCOPE/SET_FLAG/... + iter_stack tracking

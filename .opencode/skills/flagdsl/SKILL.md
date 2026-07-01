@@ -18,7 +18,7 @@ argument-hint: >
 
 Static checker for Ascend NPU tilelang kernel flag/sync bugs.
 
-This skill is invoked from inside the `npu-ast-flag-check` repo. The checker
+This skill is invoked from inside the `flagdsl` repo. The checker
 itself is pure Python in `flagdsl/` — agents import it directly, no install
 needed.
 

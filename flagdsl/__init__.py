@@ -1,4 +1,4 @@
-"""npu-ast-flag-check public API.
+"""flagdsl public API.
 
 Typical agent usage:
 

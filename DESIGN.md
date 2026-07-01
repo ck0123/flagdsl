@@ -1,4 +1,4 @@
-# npu-ast-flag-check 设计文档
+# flagdsl 设计文档
 
 ## 1. 问题边界
 
@@ -161,7 +161,7 @@ state = {
 ### 5.1 模块结构
 
 ```
-npu_ast_flag_check/
+flagdsl/
 ├── __init__.py
 ├── __main__.py              # CLI 入口
 ├── parser/
@@ -251,16 +251,16 @@ def check_file(path: str, rules: list[Rule]) -> Report:
 
 ```bash
 # 默认检查 + 报告
-python -m npu_ast_flag_check check <path>
+python -m flagdsl check <path>
 
 # 仅 dump IR
-python -m npu_ast_flag_check dump-ir <path>
+python -m flagdsl dump-ir <path>
 
 # 选择规则子集
-python -m npu_ast_flag_check check <path> --rules R1,R2,R5
+python -m flagdsl check <path> --rules R1,R2,R5
 
 # 输出格式
-python -m npu_ast_flag_check check <path> --format json|markdown|terminal
+python -m flagdsl check <path> --format json|markdown|terminal
 ```
 
 ## 6. 测试策略

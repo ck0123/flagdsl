@@ -1,5 +1,5 @@
 [project]
-name = "npu-ast-flag-check"
+name = "flagdsl"
 version = "0.1.0"
 description = "Static flag-sync checker for Ascend NPU tilelang kernels (agent-imported Python library)"
 requires-python = ">=3.10"

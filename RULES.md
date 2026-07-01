@@ -376,7 +376,7 @@ acc_s_ub = T.alloc_ub([block_M // 2, block_N], "float")    # 32 * 64 * 4 = 8192 
 某些 kernel 有合法但"非常规"的 flag 模式（如 host event、跨 kernel flag）。Phase 2 引入：
 
 ```yaml
-# npu_ast_flag_check_allowlist.yaml
+# flagdsl_allowlist.yaml
 - file: examples/flash_attention/flash_attn_bhsd.py
   rules: [R9]
   reason: "Q_l1 不需要 annotate，因为是 single-use buffer"

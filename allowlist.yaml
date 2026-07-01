@@ -1,4 +1,4 @@
-# Allowlist for npu-ast-flag-check
+# Allowlist for flagdsl
 #
 # Format:
 #   - file: <dsl_basename>
