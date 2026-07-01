@@ -1,0 +1,109 @@
+from flagdsl.rules.pairing import R1_SetWaitPair, R2_CrossFlagScopePair, R12_DeadWait
+from flagdsl.ir import Event
+
+
+def _ev(kind, args, scope, line):
+    return Event(kind=kind, args=args, scope=scope, line=line)
+
+
+# ---- R1: set/wait pairing within scope ----
+
+def test_r1_passes_when_set_wait_match():
+    events = [
+        _ev("set_flag", ("mte2", "m", 0), "C", 10),
+        _ev("wait_flag", ("mte2", "m", 0), "C", 11),
+    ]
+    assert R1_SetWaitPair().check(events, {}, {}) == []
+
+
+def test_r1_fails_when_wait_without_set():
+    events = [_ev("wait_flag", ("mte2", "m", 0), "C", 10)]
+    vs = R1_SetWaitPair().check(events, {}, {})
+    assert any(v.rule_id == "R1" for v in vs)
+    assert "no preceding set_flag" in vs[0].message.lower()
+
+
+def test_r1_fails_when_set_without_wait():
+    events = [_ev("set_flag", ("mte2", "m", 0), "C", 10)]
+    vs = R1_SetWaitPair().check(events, {}, {})
+    assert any(v.rule_id == "R1" for v in vs)
+
+
+def test_r1_fails_on_src_dst_swap():
+    events = [
+        _ev("set_flag", ("mte2", "m", 0), "C", 10),
+        _ev("wait_flag", ("m", "mte2", 0), "C", 11),  # swapped
+    ]
+    vs = R1_SetWaitPair().check(events, {}, {})
+    assert any(v.rule_id == "R1" for v in vs)
+
+
+def test_r1_resets_between_scopes():
+    events = [
+        _ev("enter_scope", "C", "K", 1),
+        _ev("set_flag", ("mte2", "m", 0), "C", 2),
+        _ev("wait_flag", ("mte2", "m", 0), "C", 3),
+        _ev("exit_scope", "C", "K", 4),
+        _ev("enter_scope", "V", "K", 5),
+        _ev("set_flag", ("mte2", "m", 0), "V", 6),  # fresh scope, OK
+        _ev("wait_flag", ("mte2", "m", 0), "V", 7),
+        _ev("exit_scope", "V", "K", 8),
+    ]
+    assert R1_SetWaitPair().check(events, {}, {}) == []
+
+
+# ---- R2: cross_flag must pair across different scopes ----
+
+def test_r2_passes_cross_scope_pair():
+    events = [
+        _ev("enter_scope", "C", "K", 1),
+        _ev("set_cross_flag", ("FIX", 0, 2), "C", 2),
+        _ev("exit_scope", "C", "K", 3),
+        _ev("enter_scope", "V", "K", 4),
+        _ev("wait_cross_flag", (0, ""), "V", 5),
+        _ev("exit_scope", "V", "K", 6),
+    ]
+    assert R2_CrossFlagScopePair().check(events, {}, {}) == []
+
+
+def test_r2_fails_when_cross_flag_in_same_scope():
+    events = [
+        _ev("enter_scope", "C", "K", 1),
+        _ev("set_cross_flag", ("FIX", 0, 2), "C", 2),
+        _ev("wait_cross_flag", (0, ""), "C", 3),
+        _ev("exit_scope", "C", "K", 4),
+    ]
+    vs = R2_CrossFlagScopePair().check(events, {}, {})
+    assert any(v.rule_id == "R2" for v in vs)
+
+
+def test_r2_fails_when_set_without_wait():
+    events = [
+        _ev("enter_scope", "C", "K", 1),
+        _ev("set_cross_flag", ("FIX", 0, 2), "C", 2),
+        _ev("exit_scope", "C", "K", 3),
+    ]
+    vs = R2_CrossFlagScopePair().check(events, {}, {})
+    assert any(v.rule_id == "R2" for v in vs)
+
+
+# ---- R12: wait_flag references eventId never set anywhere ----
+
+def test_r12_fails_when_wait_never_set_anywhere():
+    events = [
+        _ev("enter_scope", "C", "K", 1),
+        _ev("wait_flag", ("mte2", "m", 99), "C", 2),  # never set in entire kernel
+        _ev("exit_scope", "C", "K", 3),
+    ]
+    vs = R12_DeadWait().check(events, {}, {})
+    assert any(v.rule_id == "R12" for v in vs)
+
+
+def test_r12_passes_when_set_exists_anywhere():
+    events = [
+        _ev("set_flag", ("mte2", "m", 5), "C", 1),
+        _ev("wait_flag", ("mte2", "m", 5), "V", 10),  # different scope but set exists
+    ]
+    vs = R12_DeadWait().check(events, {}, {})
+    # R1 may fire here (wait in V without set in V), but R12 should NOT
+    assert not any(v.rule_id == "R12" for v in vs)
