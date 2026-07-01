@@ -89,6 +89,26 @@ def SERIAL(n, stop=None):
     return _SerialIter(n, stop)
 
 
+def Pipelined(n, stop=None):
+    """Alias for SERIAL — tilelang's pipelined loop. Treat same as serial for analysis."""
+    return _SerialIter(n, stop)
+
+
+def Parallel(*args):
+    """T.Parallel — multi-dim parallel loop. Treat each dim as a serial range
+    for analysis (sum of all iter combinations). For simplicity we use the
+    product of all dims as a single iter range."""
+    if len(args) == 1:
+        return _SerialIter(args[0])
+    elif len(args) == 2:
+        return _SerialIter(args[0] * args[1])
+    else:
+        n = 1
+        for a in args:
+            n *= int(a)
+        return _SerialIter(n)
+
+
 def CEILDIV(a, b):
     return -(-int(a) // int(b))
 
