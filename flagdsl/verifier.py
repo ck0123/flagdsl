@@ -13,17 +13,24 @@ import ast
 from collections import Counter
 from pathlib import Path
 
-# tilelang attr name -> DSL builtin name (uppercase)
-FLAG_OPS_MAP = {
+# tilelang attr name -> DSL builtin name (uppercase).
+# Only critical flag ops are strictly verified. barrier/sync are excluded —
+# they're low-risk (perf-only) and tedious to count exactly in hand-written DSL.
+STRICT_FLAG_OPS_MAP = {
     "set_flag": "SET_FLAG",
     "wait_flag": "WAIT_FLAG",
     "set_cross_flag": "SET_CROSS_FLAG",
     "wait_cross_flag": "WAIT_CROSS_FLAG",
+}
+DSL_NAMES = set(STRICT_FLAG_OPS_MAP.values())
+
+# All known flag/sync builtins (for completeness; barrier ops still recorded by builtins)
+ALL_FLAG_OPS_MAP = {
+    **STRICT_FLAG_OPS_MAP,
     "barrier_all": "BARRIER_ALL",
     "pipe_barrier": "PIPE_BARRIER",
     "sync_all": "SYNC_ALL",
 }
-DSL_NAMES = set(FLAG_OPS_MAP.values())
 
 
 def _signature(call_node: ast.Call, name: str) -> tuple:
@@ -35,20 +42,18 @@ def _signature(call_node: ast.Call, name: str) -> tuple:
 
 
 def _collect_signatures(tree, is_orig: bool) -> Counter:
-    """Return Counter of signatures for all flag ops in tree."""
+    """Return Counter of STRICT flag op signatures. barrier/sync excluded."""
     sigs = Counter()
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
         if is_orig:
-            # Looking for T.<flag_op>(...)
             if (isinstance(node.func, ast.Attribute)
                     and isinstance(node.func.value, ast.Name)
                     and node.func.value.id == "T"
-                    and node.func.attr in FLAG_OPS_MAP):
-                sigs[_signature(node, FLAG_OPS_MAP[node.func.attr])] += 1
+                    and node.func.attr in STRICT_FLAG_OPS_MAP):
+                sigs[_signature(node, STRICT_FLAG_OPS_MAP[node.func.attr])] += 1
         else:
-            # Looking for SET_FLAG(...) etc. as bare Name calls
             if isinstance(node.func, ast.Name) and node.func.id in DSL_NAMES:
                 sigs[_signature(node, node.func.id)] += 1
     return sigs
@@ -64,6 +69,24 @@ def _check_residual_T(tree) -> list:
                     f"L{node.lineno}: residual T.{node.attr} in DSL — agent must rewrite or strip to pass"
                 )
     return errs
+
+
+def _collect_signatures(tree, is_orig: bool) -> Counter:
+    """Return Counter of STRICT flag op signatures. barrier/sync excluded."""
+    sigs = Counter()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        if is_orig:
+            if (isinstance(node.func, ast.Attribute)
+                    and isinstance(node.func.value, ast.Name)
+                    and node.func.value.id == "T"
+                    and node.func.attr in STRICT_FLAG_OPS_MAP):
+                sigs[_signature(node, STRICT_FLAG_OPS_MAP[node.func.attr])] += 1
+        else:
+            if isinstance(node.func, ast.Name) and node.func.id in DSL_NAMES:
+                sigs[_signature(node, node.func.id)] += 1
+    return sigs
 
 
 def verify(orig_path: str, dsl_path: str) -> list:

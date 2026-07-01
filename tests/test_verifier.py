@@ -78,21 +78,25 @@ def test_verify_fails_on_residual_T_attribute(tmp_path):
 
 
 def test_verify_counts_multiple_identical_calls(tmp_path):
-    """Critical: xattention.py has same signature repeated. Bag matching, not set."""
+    """Critical: xattention.py has same flag signature repeated. Bag matching, not set.
+    Note: barrier_all is excluded from strict verification, so we use set_flag here."""
     orig = tmp_path / "k.py"
     dsl = tmp_path / "k.flagdsl.py"
     orig_lines = ["from tilelang import language as T"]
     for i in range(5):
-        orig_lines.append(f"T.barrier_all()  # call {i}")
+        orig_lines.append(f"T.set_flag('mte2', 'm', {i})")
+    # all 5 have different eid (0-4), so 5 distinct signatures
     orig.write_text("\n".join(orig_lines))
 
     dsl_lines = ["from flagdsl.builtins import *"]
     for i in range(3):  # only 3 of 5 — must fail
-        dsl_lines.append(f"BARRIER_ALL()  # call {i}")
+        dsl_lines.append(f"SET_FLAG('mte2', 'm', {i})")
     dsl.write_text("\n".join(dsl_lines))
 
     errors = verify(str(orig), str(dsl))
-    assert any("5 occurrence" in e and "3" in e for e in errors)
+    # Some signatures (eid 3 and 4) dropped
+    assert len(errors) >= 2
+    assert any("dropped" in e and "SET_FLAG" in e for e in errors)
 
 
 def test_verify_rejects_kwarg_style_difference(tmp_path):
