@@ -64,13 +64,31 @@ def test_r1_ping_pong_pattern_passes_strict():
     assert R1_SetWaitPair().check(events, {}, {}) == []
 
 
-def test_r1_strict_catches_loop_iter_eid_mismatch():
-    """Same scope, different iter, different eid — but wait references eid
-    that was never set in this iter. R1 should catch."""
+def test_r1_cross_iter_pairing_is_legal_ping_pong():
+    """Cross-iter prefetch: iter N set, iter N+1 wait same eid. Legal."""
     events = [
         _ev("set_flag", ("mte2", "v", 5), "V", 1, iter_ctx=(0,)),
-        # iter=1 has wait(5) but no set(5) — R1 strict should catch
         _ev("wait_flag", ("mte2", "v", 5), "V", 2, iter_ctx=(1,)),
+    ]
+    vs = R1_SetWaitPair().check(events, {}, {})
+    assert vs == [], f"cross-iter pairing (prefetch) should be legal: {vs}"
+
+
+def test_r1_strict_catches_unmatched_wait():
+    """wait references eid never set anywhere → ERROR."""
+    events = [
+        _ev("set_flag", ("mte2", "v", 5), "V", 1, iter_ctx=(0,)),
+        _ev("wait_flag", ("mte2", "v", 99), "V", 2, iter_ctx=(1,)),  # eid 99 never set
+    ]
+    vs = R1_SetWaitPair().check(events, {}, {})
+    assert any(v.rule_id == "R1" for v in vs)
+
+
+def test_r1_strict_catches_orphan_set():
+    """set never waited anywhere → ERROR."""
+    events = [
+        _ev("set_flag", ("mte2", "v", 5), "V", 1, iter_ctx=(0,)),
+        # No wait at all
     ]
     vs = R1_SetWaitPair().check(events, {}, {})
     assert any(v.rule_id == "R1" for v in vs)
@@ -142,6 +160,19 @@ def test_r2_passes_ping_pong_async():
     for _ in range(4):
         events.append(_ev("wait_cross_flag", (0, ""), "V", 20))
     assert R2_CrossFlagScopePair().check(events, {}, {}) == []
+
+
+def test_r2_passes_outer_set_inner_wait_pattern():
+    """Critical: C sets once (outer), V waits each iteration.
+    This is the prefetch-init pattern, count mismatch is legal here."""
+    events = [
+        _ev("set_cross_flag", ("FIX", 0, 2), "C", 1, iter_ctx=()),
+        _ev("wait_cross_flag", (0, ""), "V", 2, iter_ctx=(0,)),
+        _ev("wait_cross_flag", (0, ""), "V", 3, iter_ctx=(1,)),
+        _ev("wait_cross_flag", (0, ""), "V", 4, iter_ctx=(2,)),
+    ]
+    vs = R2_CrossFlagScopePair().check(events, {}, {})
+    assert vs == [], f"outer-set/inner-wait should pass: {vs}"
 
 
 def test_r2_fails_on_count_mismatch():

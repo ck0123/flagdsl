@@ -24,136 +24,188 @@ class R1_SetWaitPair(Rule):
     id = "R1"
 
     def check(self, events, buffers, address_map):
-        """Stream-scan events in order, tracking set_flag pending state per
-        (scope, iter_ctx). Outer (iter_ctx=()) sets remain visible to inner
-        iterations; inner sets are scoped to their iter_ctx.
+        """Stream-scan events in order, tracking pending set_flags by scope.
 
-        Concretely: when we see wait_flag(args, scope, iter_ctx), we look for
-        a pending set with same args at:
-          1. (scope, iter_ctx) — same iter
-          2. (scope, ()) — outer (loop-less) context
-        If found, consume (prefer same-iter; outer remains for future iters).
+        Visibility rules for wait_flag consuming a set_flag with same args:
+          1. Same (scope, iter_ctx) — strict per-iter pairing (preferred)
+          2. Any earlier event's set in the same scope — visible regardless of
+             iter_ctx (cross-iter prefetch, post-loop drain, etc.)
+
+        Outer-set (iter_ctx=()) is special: never depleted (one set, many waits
+        in different iters is legal — prefetch-init).
         """
-        # pending[(scope, iter_ctx)][args] = line
-        pending = defaultdict(dict)
-        # outer_residual: track which (scope, args) are outer sets, so we don't
-        # error on them at end-of-stream (they may be consumed by future iters
-        # that we don't see in this analysis pass).
-        outer_sets = defaultdict(dict)  # (scope, ()) -> {args: line}
-        # outer_consumed: which outer sets have been matched by a wait anywhere
-        outer_consumed = set()  # (scope, args)
+        # pending[scope][args] = list of (iter_ctx, line), FIFO order
+        pending = defaultdict(lambda: defaultdict(list))
+        consumed_keys = set()  # (scope, args, iter_ctx, line) for non-outer sets
+        outer_consumed = set()  # (scope, args) — outer sets consumed at least once
 
         vs = []
         for e in events:
             if e.kind == "set_flag":
                 key = (e.scope, e.iter_ctx)
-                if e.args in pending[key]:
+                # Hardware semantics: a new set_flag with same (src,dst,eid)
+                # overrides any pending one (the old signal is discarded).
+                # BUT: this is only legal at the *same iter_ctx level* — within
+                # one iter, re-set without wait is a bug. Across iters, the
+                # new set naturally replaces the old (loop unrolling semantics).
+                #
+                # So: same iter_ctx + unconsumed prior set = ERROR (real bug).
+                # Different iter_ctx + prior unconsumed set = OK (overwrite).
+                prior_unconsumed_same_iter = [
+                    (itc, ln) for (itc, ln) in pending[e.scope].get(e.args, [])
+                    if itc == e.iter_ctx
+                    and (e.iter_ctx and (e.scope, e.args, itc, ln) not in consumed_keys
+                         or not e.iter_ctx and (e.scope, e.args) not in outer_consumed)
+                ]
+                if prior_unconsumed_same_iter:
+                    prev_line = prior_unconsumed_same_iter[-1][1]
                     vs.append(Violation(
                         rule_id="R1", severity=Severity.ERROR, line=e.line,
-                        message=f"set_flag{e.args} at L{pending[key][e.args]} already pending in "
+                        message=f"set_flag{e.args} at L{prev_line} already pending in "
                                 f"scope={e.scope} iter={e.iter_ctx}, second set at L{e.line} without "
                                 f"intervening wait",
                         suggestion="insert wait_flag or remove duplicate set_flag"))
-                pending[key][e.args] = e.line
-                if not e.iter_ctx:
-                    outer_sets[(e.scope, ())][e.args] = e.line
-            elif e.kind == "wait_flag":
-                key = (e.scope, e.iter_ctx)
-                # Prefer same-iter set
-                if e.args in pending[key]:
-                    del pending[key][e.args]
-                # Fall back to outer (loop-less) set
-                elif not e.iter_ctx and e.args in pending[(e.scope, ())]:
-                    del pending[(e.scope, ())][e.args]
-                elif e.iter_ctx and e.args in outer_sets[(e.scope, ())]:
-                    outer_consumed.add((e.scope, e.args))
                 else:
-                    vs.append(Violation(
-                        rule_id="R1", severity=Severity.ERROR, line=e.line,
-                        message=f"wait_flag{e.args} at L{e.line} has no preceding set_flag "
-                                f"in scope={e.scope} iter={e.iter_ctx} (and no outer set visible)",
-                        suggestion=f"add set_flag{e.args} before this wait"))
+                    # Cross-iter overwrite: remove earlier unconsumed entries for
+                    # same args (they're superseded by this new set)
+                    new_pending = []
+                    for (itc, ln) in pending[e.scope].get(e.args, []):
+                        if itc == e.iter_ctx:
+                            new_pending.append((itc, ln))  # already consumed (or same iter)
+                        elif itc and (e.scope, e.args, itc, ln) in consumed_keys:
+                            new_pending.append((itc, ln))  # keep consumed records
+                        elif not itc and (e.scope, e.args) in outer_consumed:
+                            new_pending.append((itc, ln))
+                        # else: drop — superseded by new set
+                    pending[e.scope][e.args] = new_pending
+                pending[e.scope][e.args].append((e.iter_ctx, e.line))
+                if not e.iter_ctx:
+                    outer_consumed.discard((e.scope, e.args))
+            elif e.kind == "wait_flag":
+                candidates = pending[e.scope].get(e.args, [])
+                # Filter: outer-set available if NOT yet outer_consumed (otherwise
+                # it's already matched once and shouldn't deplete further);
+                # non-outer only if not consumed.
+                available = [(itc, ln) for (itc, ln) in candidates
+                             if (not itc and (e.scope, e.args) not in outer_consumed)
+                             or (itc and (e.scope, e.args, itc, ln) not in consumed_keys)]
+                if not available:
+                    # Last resort: outer-set that's been consumed once is still
+                    # visible (broadcast semantics — multiple waits can match)
+                    fallback = [(itc, ln) for (itc, ln) in candidates if not itc]
+                    if not fallback:
+                        vs.append(Violation(
+                            rule_id="R1", severity=Severity.ERROR, line=e.line,
+                            message=f"wait_flag{e.args} at L{e.line} has no preceding set_flag "
+                                    f"in scope={e.scope} iter={e.iter_ctx}",
+                            suggestion=f"add set_flag{e.args} before this wait"))
+                        continue
+                    chosen = fallback[0]
+                else:
+                    # Prefer same iter_ctx, then earliest (FIFO)
+                    same_iter = [(itc, ln) for (itc, ln) in available if itc == e.iter_ctx]
+                    chosen = same_iter[0] if same_iter else available[0]
+                if chosen[0]:  # non-outer
+                    consumed_keys.add((e.scope, e.args, chosen[0], chosen[1]))
+                outer_consumed.add((e.scope, e.args))
 
-        # Residual pending: same-iter sets that were never consumed
-        for (scope, itc), args_map in pending.items():
-            for args, line in args_map.items():
-                if itc:  # inner iter set never consumed
+        # Residual: any set never consumed → ERROR
+        for scope, args_map in pending.items():
+            for args, candidates in args_map.items():
+                for (itc, line) in candidates:
+                    if itc and (scope, args, itc, line) in consumed_keys:
+                        continue
+                    if not itc and (scope, args) in outer_consumed:
+                        continue
+                    itc_repr = f" iter={itc}" if itc else " (outer)"
                     vs.append(Violation(
                         rule_id="R1", severity=Severity.ERROR, line=line,
-                        message=f"set_flag{args} at L{line} in scope={scope} iter={itc} "
+                        message=f"set_flag{args} at L{line} in scope={scope}{itc_repr} "
                                 f"has no matching wait_flag",
-                        suggestion=f"add wait_flag{args} or wrap in same iter_ctx"))
-                else:  # outer set — must be consumed by at least one wait
-                    if (scope, args) not in outer_consumed:
-                        vs.append(Violation(
-                            rule_id="R1", severity=Severity.ERROR, line=line,
-                            message=f"set_flag{args} at L{line} in scope={scope} (outer) "
-                                    f"has no matching wait_flag",
-                            suggestion=f"add wait_flag{args}"))
+                        suggestion=f"add wait_flag{args} (same iter, later iter, or after loop)"))
         return vs
 
 
 class R2_CrossFlagScopePair(Rule):
-    """R2: for each cross_flag eid, the count of set_cross_flag and wait_cross_flag
-    must match, and they must occur in different scopes.
+    """R2: cross_flag pairs must satisfy:
+      (a) For each flag, total set_cross_flag == total wait_cross_flag in distinct
+          scopes — OR set count < wait count when set is outer (loop-less) and
+          waits are inner (one set, many waits, like R1 outer-set/inner-wait).
+      (b) Sets and waits must not all be in the same scope.
 
-    Cross-scope flag is asynchronous: C sets, V waits (later, in a separate code path).
-    So we don't enforce strict alternation in event-stream order — only that:
-      (a) total sets == total waits per eid
-      (b) sets and waits for the same eid are not exclusively in the same scope
+    The outer-set/inner-wait pattern is legal: C sets once outside the loop,
+    V waits each iteration. We treat (sets_at_iter_ctx=() >= 1, waits_at_iter>0)
+    as legal if set_scope != wait_scope.
     """
     id = "R2"
 
     def check(self, events, buffers, address_map):
-        # Per-eid: count sets and waits per scope
-        # eid -> {"set": {scope: count}, "wait": {scope: count}}
-        per_eid = {}
+        per_flag = {}
         for e in events:
             if e.kind == "set_cross_flag":
                 _, flag, _ = e.args
-                d = per_eid.setdefault(flag, {"set": {}, "wait": {}, "set_lines": [], "wait_lines": []})
-                d["set"][e.scope] = d["set"].get(e.scope, 0) + 1
-                d["set_lines"].append(e.line)
+                d = per_flag.setdefault(flag, {"set": [], "wait": []})
+                d["set"].append((e.scope, e.iter_ctx, e.line))
             elif e.kind == "wait_cross_flag":
                 flag = e.args[0]
-                d = per_eid.setdefault(flag, {"set": {}, "wait": {}, "set_lines": [], "wait_lines": []})
-                d["wait"][e.scope] = d["wait"].get(e.scope, 0) + 1
-                d["wait_lines"].append(e.line)
+                d = per_flag.setdefault(flag, {"set": [], "wait": []})
+                d["wait"].append((e.scope, e.iter_ctx, e.line))
 
         vs = []
-        for flag, d in per_eid.items():
-            total_set = sum(d["set"].values())
-            total_wait = sum(d["wait"].values())
+        for flag, d in per_flag.items():
+            total_set = len(d["set"])
+            total_wait = len(d["wait"])
+
+            # Case 1: wait with no set anywhere
             if total_set == 0:
-                # wait without any set anywhere
-                for line in d["wait_lines"]:
+                for scope, itc, line in d["wait"]:
                     vs.append(Violation(
                         rule_id="R2", severity=Severity.ERROR, line=line,
                         message=f"wait_cross_flag({flag}) at L{line} has no set_cross_flag anywhere",
                         suggestion=f"add set_cross_flag(..., {flag}) in the other scope"))
                 continue
+            # Case 2: set with no wait anywhere
             if total_wait == 0:
-                for line in d["set_lines"]:
+                for scope, itc, line in d["set"]:
                     vs.append(Violation(
                         rule_id="R2", severity=Severity.ERROR, line=line,
                         message=f"set_cross_flag({flag}) at L{line} has no wait_cross_flag anywhere",
                         suggestion=f"add wait_cross_flag({flag}) in the other scope"))
                 continue
-            # Count mismatch
+
+            # Case 3: outer-set / inner-wait pattern (1 outer set, N inner waits)
+            outer_sets = [s for s in d["set"] if not s[1]]
+            inner_waits = [w for w in d["wait"] if w[1]]
+            if len(outer_sets) == 1 and len(inner_waits) >= 1 and total_set == 1:
+                # Legal pattern: one set visible to all iters (cross-scope).
+                set_scope = outer_sets[0][0]
+                wait_scopes = {w[0] for w in d["wait"]}
+                if set_scope in wait_scopes and len(wait_scopes) == 1:
+                    only = next(iter(wait_scopes))
+                    vs.append(Violation(
+                        rule_id="R2", severity=Severity.ERROR, line=outer_sets[0][2],
+                        message=f"cross_flag({flag}): all sets and waits in scope {only} "
+                                f"(must be cross-scope)",
+                        suggestion="move set or wait to a different scope"))
+                continue
+
+            # Case 4: count mismatch (not outer-set pattern)
             if total_set != total_wait:
                 vs.append(Violation(
-                    rule_id="R2", severity=Severity.ERROR, line=d["set_lines"][0],
+                    rule_id="R2", severity=Severity.ERROR, line=d["set"][0][2],
                     message=f"cross_flag({flag}): {total_set} set_cross_flag vs {total_wait} wait_cross_flag "
-                            f"(counts must match)",
-                    suggestion="each set must be paired with exactly one wait"))
-            # All sets AND all waits in same scope = same-scope lockup
-            set_scopes = set(d["set"].keys())
-            wait_scopes = set(d["wait"].keys())
+                            f"(counts must match, or use outer-set/inner-wait pattern)",
+                    suggestion="each set must be paired with exactly one wait, OR set once outside loop"))
+                continue
+
+            # Case 5: counts match — verify cross-scope
+            set_scopes = {s[0] for s in d["set"]}
+            wait_scopes = {w[0] for w in d["wait"]}
             if set_scopes == wait_scopes and len(set_scopes) == 1:
-                only_scope = next(iter(set_scopes))
+                only = next(iter(set_scopes))
                 vs.append(Violation(
-                    rule_id="R2", severity=Severity.ERROR, line=d["set_lines"][0],
-                    message=f"cross_flag({flag}): all sets and waits in scope {only_scope} "
+                    rule_id="R2", severity=Severity.ERROR, line=d["set"][0][2],
+                    message=f"cross_flag({flag}): all sets and waits in scope {only} "
                             f"(must be cross-scope)",
                     suggestion="move set or wait to a different scope"))
         return vs
