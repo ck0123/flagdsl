@@ -1,10 +1,12 @@
 """Public entry point. Single function: check()."""
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from flagdsl.ir import Violation, Severity
 from flagdsl.verifier import verify
 from flagdsl.runner import run_dsl
 from flagdsl.address_reader import extract_address_info
+from flagdsl.allowlist import load_allowlist, apply_allowlist
 from flagdsl.rules import ALL_RULES
 from engine.checker import run_rules
 
@@ -47,8 +49,15 @@ class CheckResult:
         }
 
 
-def check(orig_path: str, dsl_path: str, rules=None) -> CheckResult:
+def check(orig_path: str, dsl_path: str, rules=None, allowlist_path: str = None) -> CheckResult:
     """Verify agent rewrite, then run rules.
+
+    Args:
+        orig_path: path to original tilelang kernel
+        dsl_path: path to agent-authored flagDSL
+        rules: optional list of Rule instances (defaults to ALL_RULES)
+        allowlist_path: optional path to YAML allowlist. If None, looks for
+                       'allowlist.yaml' in CWD or repo root.
 
     Returns CheckResult. Never raises SyntaxError — DSL parse failures are
     captured as VERIFIER violations so agent can retry the rewrite.
@@ -92,4 +101,17 @@ def check(orig_path: str, dsl_path: str, rules=None) -> CheckResult:
     address_map = orig_address_map if orig_address_map else dsl_address_map
 
     violations = run_rules(dsl_path, buffers, address_map, rules=rules)
+
+    # Apply allowlist if present
+    if allowlist_path is None:
+        # Try default locations
+        for candidate in [Path("allowlist.yaml"), Path(__file__).parent.parent / "allowlist.yaml"]:
+            if candidate.exists():
+                allowlist_path = str(candidate)
+                break
+    if allowlist_path:
+        al = load_allowlist(allowlist_path)
+        if al:
+            violations = apply_allowlist(violations, dsl_path, al)
+
     return CheckResult(violations=sorted(violations))
