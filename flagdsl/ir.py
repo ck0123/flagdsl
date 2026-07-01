@@ -12,18 +12,46 @@ class Severity(IntEnum):
 
 @dataclass
 class Event:
+    """A recorded flag/sync operation.
+
+    Fields:
+        kind: operation type (set_flag, wait_flag, set_cross_flag, etc.)
+        args: tuple of arguments (eid is real int value after eval, e.g. pid+2 → 2 or 3)
+        scope: code scope ("C", "V", "M", or "K" for kernel-level)
+        iter_ctx: tuple of loop variable values when this event was recorded.
+                   Empty tuple = not inside any loop.
+                   (1,) = inside one loop at iteration 1.
+                   (1, 2) = nested loop, outer=1, inner=2.
+        line: source line number
+    """
     kind: str
-    args: Any  # tuple
+    args: Any
     scope: str
-    line: int
+    iter_ctx: tuple = ()
+    line: int = 0
 
     @classmethod
     def from_tuple(cls, t):
-        kind, args, scope, line = t
-        return cls(kind=kind, args=tuple(args) if args is not None else None, scope=scope, line=line)
+        """Build Event from runner tuple. Supports both 4-tuple (legacy)
+        and 5-tuple (with iter_ctx) formats."""
+        if len(t) == 5:
+            kind, args, scope, iter_ctx, line = t
+        elif len(t) == 4:
+            kind, args, scope, line = t
+            iter_ctx = ()
+        else:
+            raise ValueError(f"unexpected tuple length {len(t)}: {t}")
+        return cls(
+            kind=kind,
+            args=tuple(args) if args is not None else None,
+            scope=scope,
+            iter_ctx=tuple(iter_ctx) if iter_ctx else (),
+            line=line,
+        )
 
     def __str__(self):
-        return f"L{self.line} [{self.scope}] {self.kind} {self.args or ''}".rstrip()
+        iter_repr = f" iter={self.iter_ctx}" if self.iter_ctx else ""
+        return f"L{self.line} [{self.scope}{iter_repr}] {self.kind} {self.args or ''}".rstrip()
 
 
 @dataclass

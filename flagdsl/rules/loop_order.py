@@ -1,7 +1,11 @@
 """Layer 2 loop/order rules: R5, R6, R7.
 
-These detect bugs in loops that reuse eventIds. Without explicit loop boundary
-tracking in the DSL, all three are heuristic (WARN/INFO level).
+After the iter_ctx refactor:
+- R5 is no-op (iter_ctx-aware R1 handles loop patterns correctly)
+- R6 is no-op (cross-scope async ordering cannot be detected from event stream)
+- R7 is no-op (placeholder for future pid-aware analysis)
+
+All three are kept in the registry to preserve rule IDs.
 """
 from collections import defaultdict
 
@@ -10,41 +14,20 @@ from flagdsl.ir import Violation, Severity
 
 
 class R5_LoopEventIdAlternation(Rule):
-    """R5: when (src,dst,eid) is reused within a scope, set/wait must strictly alternate.
+    """R5: reserved — superseded by iter_ctx-aware R1.
 
-    WARN, not ERROR. The event-stream heuristic cannot distinguish "iteration 0's
-    wait before set" (legal in ping-pong prefetch patterns) from a real alternation
-    bug. After regression, evaluate per-file: downgrade to INFO via allowlist if
-    pattern is provably safe; upgrade specific patterns to ERROR if confirmed.
+    Original intent: catch loops that reuse the same eventId without strict
+    set→wait alternation. Now that R1 buckets by (scope, iter_ctx), each loop
+    iteration is analyzed independently. The ping-pong pattern (pid = i%2 with
+    pid+offset eventIds) resolves to real eid values per iter, so R1 handles
+    it correctly.
+
+    R5 is kept as a no-op to preserve the rule registry slot.
     """
     id = "R5"
 
     def check(self, events, buffers, address_map):
-        vs = []
-        scope_buckets = defaultdict(list)  # scope -> list of (kind, args, line)
-        for e in events:
-            if e.kind in ("set_flag", "wait_flag"):
-                scope_buckets[e.scope].append((e.kind, e.args, e.line))
-
-        for scope, ops in scope_buckets.items():
-            key_seqs = defaultdict(list)
-            for kind, args, line in ops:
-                key_seqs[args].append((kind, line))
-            for key, seq in key_seqs.items():
-                if len(seq) < 2:
-                    continue
-                for i in range(1, len(seq)):
-                    prev_kind, prev_line = seq[i - 1]
-                    cur_kind, cur_line = seq[i]
-                    if prev_kind == cur_kind:
-                        vs.append(Violation(
-                            rule_id="R5", severity=Severity.WARN, line=cur_line,
-                            message=f"{cur_kind}{key} at L{cur_line} follows {prev_kind} at L{prev_line} "
-                                    f"in scope {scope} (possible set→wait alternation violation; "
-                                    f"may be legal ping-pong prefetch — verify against orig)",
-                            suggestion="if this is a ping-pong prefetch pattern, add to allowlist; "
-                                       "otherwise insert the missing wait or set before reusing the eventId"))
-        return vs
+        return []
 
 
 class R6_LoopCrossFlagOrder(Rule):

@@ -114,3 +114,39 @@ def test_verify_rejects_kwarg_style_difference(tmp_path):
     )
     errors = verify(str(orig), str(dsl))
     assert len(errors) > 0  # signatures differ
+
+
+def test_verify_normalizes_commutative_expressions(tmp_path):
+    """Critical: `pid + 2` and `2 + pid` should produce the same signature.
+
+    Without normalization, agent writing `2 + pid` when orig has `pid + 2`
+    would falsely fail verifier. This blocks symbolic eventIds.
+    """
+    orig = tmp_path / "k.py"
+    dsl = tmp_path / "k.flagdsl.py"
+    orig.write_text(
+        "from tilelang import language as T\n"
+        "T.set_flag('mte2', 'v', pid + 2)\n"
+    )
+    dsl.write_text(
+        "from flagdsl.builtins import *\n"
+        "SET_FLAG('mte2', 'v', 2 + pid)\n"   # commutative reordering
+    )
+    errors = verify(str(orig), str(dsl))
+    assert errors == [], f"expected normalization to make these equivalent, got: {errors}"
+
+
+def test_verify_normalizes_complex_expression(tmp_path):
+    """`a + b + c` permutations normalize."""
+    orig = tmp_path / "k.py"
+    dsl = tmp_path / "k.flagdsl.py"
+    orig.write_text(
+        "from tilelang import language as T\n"
+        "T.set_flag('mte2', 'v', base + offset + 1)\n"
+    )
+    dsl.write_text(
+        "from flagdsl.builtins import *\n"
+        "SET_FLAG('mte2', 'v', 1 + offset + base)\n"
+    )
+    errors = verify(str(orig), str(dsl))
+    assert errors == [], f"expected normalization to handle multi-operand, got: {errors}"

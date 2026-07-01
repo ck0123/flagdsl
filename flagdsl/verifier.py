@@ -1,13 +1,12 @@
 """Verify agent-rewritten .flagdsl.py preserves every flag op from original 1:1.
 
-Approach: signature-based bag matching, NOT ast.dump string manipulation.
+Approach: signature-based bag matching with **expression normalization**.
 
 For each flag call (orig or dsl), compute a canonical signature tuple:
-    (builtin_name, *positional_args_unparsed, **sorted_kwargs_unparsed)
+    (builtin_name, *normalized_arg_reprs, **sorted_normalized_kwargs)
 
-Then count signatures in orig and dsl. Counts must match exactly. Line numbers
-are ignored — agent is allowed to drift (deleting imports/comments shifts lines).
-Robust across Python 3.10/3.11/3.12 because ast.unparse is canonical.
+Normalization handles commutative ops (Add, Mult) by sorting operands, so
+`pid + 2` and `2 + pid` produce the same signature.
 """
 import ast
 from collections import Counter
@@ -24,20 +23,67 @@ STRICT_FLAG_OPS_MAP = {
 }
 DSL_NAMES = set(STRICT_FLAG_OPS_MAP.values())
 
-# All known flag/sync builtins (for completeness; barrier ops still recorded by builtins)
-ALL_FLAG_OPS_MAP = {
-    **STRICT_FLAG_OPS_MAP,
-    "barrier_all": "BARRIER_ALL",
-    "pipe_barrier": "PIPE_BARRIER",
-    "sync_all": "SYNC_ALL",
-}
+
+_COMMUTATIVE_OPS = (ast.Add, ast.Mult, ast.BitOr, ast.BitAnd, ast.BitXor)
+
+
+def _flatten_binop(node: ast.BinOp) -> list:
+    """Flatten nested same-op BinOps into operand list.
+    `(a + b) + c` → [a, b, c] (when op is Add).
+    """
+    operands = []
+    if isinstance(node.left, ast.BinOp) and type(node.left.op) is type(node.op):
+        operands.extend(_flatten_binop(node.left))
+    else:
+        operands.append(node.left)
+    if isinstance(node.right, ast.BinOp) and type(node.right.op) is type(node.op):
+        operands.extend(_flatten_binop(node.right))
+    else:
+        operands.append(node.right)
+    return operands
+
+
+class _Normalizer(ast.NodeTransformer):
+    """Normalize expression AST for canonical comparison.
+
+    - Commutative BinOps: flatten chained ops, sort operands by ast.dump.
+      So `pid + 2`, `2 + pid`, `(pid + 1) + 1` all normalize.
+    """
+
+    def visit_BinOp(self, node):
+        self.generic_visit(node)
+        if isinstance(node.op, _COMMUTATIVE_OPS):
+            operands = _flatten_binop(node)
+            operands.sort(key=ast.dump)
+            # Rebuild left-associative chain
+            result = operands[0]
+            for opr in operands[1:]:
+                result = ast.BinOp(left=result, op=node.op, right=opr)
+            return result
+        return node
+
+
+def _normalize_expr(node: ast.AST) -> ast.AST:
+    """Return a normalized copy of `node`."""
+    return _Normalizer().visit(_clone(node))
+
+
+def _clone(node: ast.AST) -> ast.AST:
+    """Deep copy an AST node."""
+    import copy
+    return copy.deepcopy(node)
+
+
+def _repr(node: ast.AST) -> str:
+    """Canonical string representation of an expression."""
+    normalized = _normalize_expr(node)
+    return ast.unparse(normalized)
 
 
 def _signature(call_node: ast.Call, name: str) -> tuple:
-    """Canonical signature: (name, *arg_reprs, sorted (k=v) strings).
-    Ignores line/col. Stable across Python versions via ast.unparse."""
-    args = tuple(ast.unparse(a) for a in call_node.args)
-    kwargs = tuple(sorted(f"{kw.arg}={ast.unparse(kw.value)}" for kw in call_node.keywords))
+    """Canonical signature: (name, *normalized_arg_reprs, sorted (k=v) strings)."""
+    args = tuple(_repr(a) for a in call_node.args)
+    kwargs = tuple(sorted(f"{kw.arg}={_repr(kw.value)}" for kw in call_node.keywords))
     return (name,) + args + kwargs
 
 
@@ -69,24 +115,6 @@ def _check_residual_T(tree) -> list:
                     f"L{node.lineno}: residual T.{node.attr} in DSL — agent must rewrite or strip to pass"
                 )
     return errs
-
-
-def _collect_signatures(tree, is_orig: bool) -> Counter:
-    """Return Counter of STRICT flag op signatures. barrier/sync excluded."""
-    sigs = Counter()
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
-        if is_orig:
-            if (isinstance(node.func, ast.Attribute)
-                    and isinstance(node.func.value, ast.Name)
-                    and node.func.value.id == "T"
-                    and node.func.attr in STRICT_FLAG_OPS_MAP):
-                sigs[_signature(node, STRICT_FLAG_OPS_MAP[node.func.attr])] += 1
-        else:
-            if isinstance(node.func, ast.Name) and node.func.id in DSL_NAMES:
-                sigs[_signature(node, node.func.id)] += 1
-    return sigs
 
 
 def verify(orig_path: str, dsl_path: str) -> list:

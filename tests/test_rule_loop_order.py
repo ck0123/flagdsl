@@ -10,31 +10,8 @@ def _ev(kind, args, scope, line):
 
 # ---- R5: same (src,dst,eid) reused within scope must alternate set/wait ----
 
-def test_r5_passes_strict_alternation():
-    events = [
-        _ev("set_flag", ("mte2", "m", 0), "C", 10),
-        _ev("wait_flag", ("mte2", "m", 0), "C", 11),
-        _ev("set_flag", ("mte2", "m", 0), "C", 12),
-        _ev("wait_flag", ("mte2", "m", 0), "C", 13),
-    ]
-    assert R5_LoopEventIdAlternation().check(events, {}, {}) == []
-
-
-def test_r5_warns_on_consecutive_sets():
-    """R5 is WARN not ERROR — ping-pong prefetch is a legal pattern."""
-    events = [
-        _ev("set_flag", ("mte2", "m", 0), "C", 10),
-        _ev("set_flag", ("mte2", "m", 0), "C", 11),  # consecutive
-        _ev("wait_flag", ("mte2", "m", 0), "C", 12),
-    ]
-    vs = R5_LoopEventIdAlternation().check(events, {}, {})
-    r5 = [v for v in vs if v.rule_id == "R5"]
-    assert len(r5) >= 1
-    assert r5[0].severity.name == "WARN"
-
-
-def test_r5_single_use_does_not_trigger():
-    """Single set/wait pair in a scope (not loop) — R5 does not fire."""
+def test_r5_is_noop_after_iter_ctx_refactor():
+    """R5 is no-op: iter_ctx-aware R1 handles loop patterns correctly."""
     events = [
         _ev("set_flag", ("mte2", "m", 0), "C", 10),
         _ev("wait_flag", ("mte2", "m", 0), "C", 11),

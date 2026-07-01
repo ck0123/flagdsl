@@ -2,8 +2,8 @@ from flagdsl.rules.pairing import R1_SetWaitPair, R2_CrossFlagScopePair, R12_Dea
 from flagdsl.ir import Event
 
 
-def _ev(kind, args, scope, line):
-    return Event(kind=kind, args=args, scope=scope, line=line)
+def _ev(kind, args, scope, line, iter_ctx=()):
+    return Event(kind=kind, args=args, scope=scope, iter_ctx=iter_ctx, line=line)
 
 
 # ---- R1: set/wait pairing within scope ----
@@ -50,6 +50,30 @@ def test_r1_resets_between_scopes():
         _ev("exit_scope", "V", "K", 8),
     ]
     assert R1_SetWaitPair().check(events, {}, {}) == []
+
+
+def test_r1_ping_pong_pattern_passes_strict():
+    """The critical ping-pong case: pid = i%2; SET_FLAG(mte2,v,pid+2); WAIT_FLAG(mte2,v,pid+2)
+    Each iteration is its own bucket — R1 must not flag this."""
+    events = []
+    for i in range(4):
+        pid = i % 2
+        eid = pid + 2  # alternates 2,3,2,3
+        events.append(_ev("set_flag", ("mte2", "v", eid), "V", 10, iter_ctx=(i,)))
+        events.append(_ev("wait_flag", ("mte2", "v", eid), "V", 11, iter_ctx=(i,)))
+    assert R1_SetWaitPair().check(events, {}, {}) == []
+
+
+def test_r1_strict_catches_loop_iter_eid_mismatch():
+    """Same scope, different iter, different eid — but wait references eid
+    that was never set in this iter. R1 should catch."""
+    events = [
+        _ev("set_flag", ("mte2", "v", 5), "V", 1, iter_ctx=(0,)),
+        # iter=1 has wait(5) but no set(5) — R1 strict should catch
+        _ev("wait_flag", ("mte2", "v", 5), "V", 2, iter_ctx=(1,)),
+    ]
+    vs = R1_SetWaitPair().check(events, {}, {})
+    assert any(v.rule_id == "R1" for v in vs)
 
 
 # ---- R2: cross_flag must pair across different scopes ----

@@ -1,54 +1,65 @@
 """Layer 1 pairing rules: R1, R2, R12.
 
 These are the most common agent mistakes and the hardest to debug at runtime.
+
+R1 uses iter_ctx-aware bucketing: events in different loop iterations are
+analyzed independently. This makes the ping-pong pattern (pid = i % 2) work
+correctly — iter=0 eid=2 and iter=1 eid=3 don't conflict.
 """
+from collections import defaultdict
+
 from flagdsl.rules.base import Rule
 from flagdsl.ir import Violation, Severity
 
 
 class R1_SetWaitPair(Rule):
-    """R1: every wait_flag(src,dst,eid) must have a preceding set_flag(src,dst,eid)
-    in the same scope; every set must have a matching wait before scope exit."""
+    """R1: every wait_flag(src,dst,eid) must have a set_flag(src,dst,eid)
+    in the same (scope, iter_ctx) bucket; every set must be consumed by a wait
+    within the same bucket.
+
+    Iteration-aware: events in different iterations of a loop are independent
+    buckets. So `for i in SERIAL(N): pid = i%2; SET_FLAG(..., pid+2); WAIT_FLAG(..., pid+2)`
+    is analyzed as N independent buckets, each with a single set+wait pair.
+    """
     id = "R1"
 
     def check(self, events, buffers, address_map):
-        pending = {}  # (src,dst,eid) -> line
-        vs = []
+        # Bucket by (scope, iter_ctx)
+        buckets = defaultdict(list)
         for e in events:
-            if e.kind == "enter_scope":
-                pending = {}
-            elif e.kind == "set_flag":
-                key = e.args
-                if key in pending:
-                    vs.append(Violation(
-                        rule_id="R1", severity=Severity.ERROR, line=e.line,
-                        message=f"set_flag{key} at L{pending[key]} already pending, "
-                                f"second set at L{e.line} without intervening wait",
-                        suggestion="insert wait_flag or remove duplicate set_flag"))
-                pending[key] = e.line
-            elif e.kind == "wait_flag":
-                key = e.args
-                if key not in pending:
-                    vs.append(Violation(
-                        rule_id="R1", severity=Severity.ERROR, line=e.line,
-                        message=f"wait_flag{key} at L{e.line} has no preceding set_flag in scope {e.scope}",
-                        suggestion=f"add set_flag{key} before this wait"))
-                else:
-                    del pending[key]
-            elif e.kind == "exit_scope":
-                for key, line in pending.items():
-                    vs.append(Violation(
-                        rule_id="R1", severity=Severity.ERROR, line=line,
-                        message=f"set_flag{key} at L{line} in scope {e.args} "
-                                f"has no matching wait_flag before scope exit",
-                        suggestion=f"add wait_flag{key} before scope exit"))
-                pending = {}
-        # Kernel-level (no scope) leftover sets at end of stream
-        for key, line in pending.items():
-            vs.append(Violation(
-                rule_id="R1", severity=Severity.ERROR, line=line,
-                message=f"set_flag{key} at L{line} has no matching wait_flag",
-                suggestion=f"add wait_flag{key} or wrap in a scope"))
+            if e.kind in ("set_flag", "wait_flag"):
+                key = (e.scope, e.iter_ctx)
+                buckets[key].append(e)
+
+        vs = []
+        for (scope, itc), bucket_events in buckets.items():
+            pending = {}  # (src, dst, eid) -> line
+            for e in bucket_events:
+                if e.kind == "set_flag":
+                    if e.args in pending:
+                        vs.append(Violation(
+                            rule_id="R1", severity=Severity.ERROR, line=e.line,
+                            message=f"set_flag{e.args} at L{pending[e.args]} already pending in "
+                                    f"scope={scope} iter={itc}, second set at L{e.line} without "
+                                    f"intervening wait",
+                            suggestion="insert wait_flag or remove duplicate set_flag"))
+                    pending[e.args] = e.line
+                elif e.kind == "wait_flag":
+                    if e.args not in pending:
+                        vs.append(Violation(
+                            rule_id="R1", severity=Severity.ERROR, line=e.line,
+                            message=f"wait_flag{e.args} at L{e.line} has no preceding set_flag "
+                                    f"in scope={scope} iter={itc}",
+                            suggestion=f"add set_flag{e.args} before this wait"))
+                    else:
+                        del pending[e.args]
+            # Bucket end: all pending must be consumed
+            for args, line in pending.items():
+                vs.append(Violation(
+                    rule_id="R1", severity=Severity.ERROR, line=line,
+                    message=f"set_flag{args} at L{line} in scope={scope} iter={itc} "
+                            f"has no matching wait_flag",
+                    suggestion=f"add wait_flag{args} or wrap in same iter_ctx"))
         return vs
 
 

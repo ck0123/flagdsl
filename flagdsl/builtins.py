@@ -1,20 +1,21 @@
 """Flag DSL builtins. Replace tilelang.T in agent-rewritten kernels.
 
-This module is imported by .flagdsl.py files. All flag/sync ops are recorded
-into _S.events; everything else is a no-op (pass in DSL).
+Events carry iter_ctx: tuple of loop variable values. This lets rules analyze
+each iteration independently (R1 strict per-iter, R2 cross-scope count check).
 """
 
 
 class _State:
     def __init__(self):
-        self.events = []          # list of (kind, args, scope, line)
+        self.events = []          # list of (kind, args, scope, iter_ctx, line)
         self.scope_stack = []     # list[str]
+        self.iter_stack = []      # list[int] — loop variable values
         self.buffers = {}         # name -> (scope, shape, dtype)
-        self.address_map = {}     # scope -> {buf_name: offset}
+        self.address_map = {}     # code_scope -> {buf_name: offset}
         self.line = 0
 
     def __repr__(self):
-        return f"_State(events={len(self.events)}, scope={self.scope_stack})"
+        return f"_State(events={len(self.events)}, scope={self.scope_stack}, iter={self.iter_stack})"
 
 
 _S = _State()
@@ -23,6 +24,7 @@ _S = _State()
 def _reset():
     _S.events.clear()
     _S.scope_stack.clear()
+    _S.iter_stack.clear()
     _S.buffers.clear()
     _S.address_map.clear()
     _S.line = 0
@@ -32,17 +34,26 @@ def _cur_scope():
     return _S.scope_stack[-1] if _S.scope_stack else "K"
 
 
+def _cur_iter_ctx():
+    return tuple(_S.iter_stack)
+
+
+def _record(kind, args):
+    """Helper: append event with current scope/iter_ctx/line."""
+    _S.events.append((kind, args, _cur_scope(), _cur_iter_ctx(), _S.line))
+
+
 class _ScopeCtx:
     def __init__(self, name):
         self.name = name
 
     def __enter__(self):
         _S.scope_stack.append(self.name)
-        _S.events.append(("enter_scope", self.name, _cur_scope(), _S.line))
+        _record("enter_scope", self.name)
         return self
 
     def __exit__(self, *exc):
-        _S.events.append(("exit_scope", self.name, _cur_scope(), _S.line))
+        _record("exit_scope", self.name)
         _S.scope_stack.pop()
 
 
@@ -50,10 +61,32 @@ def SCOPE(name):
     return _ScopeCtx(name)
 
 
+class _SerialIter:
+    """Like range() but pushes the iter value to _S.iter_stack on each step.
+
+    This lets rules distinguish events from different iterations — critical
+    for ping-pong patterns (pid = i % 2) where same flag op produces different
+    eid values per iter.
+    """
+    def __init__(self, n, stop=None):
+        if stop is None:
+            self.start, self.stop = 0, int(n)
+        else:
+            self.start, self.stop = int(n), int(stop)
+
+    def __iter__(self):
+        i = self.start
+        while i < self.stop:
+            _S.iter_stack.append(i)
+            try:
+                yield i
+            finally:
+                _S.iter_stack.pop()
+            i += 1
+
+
 def SERIAL(n, stop=None):
-    if stop is None:
-        return range(int(n))
-    return range(int(n), int(stop))
+    return _SerialIter(n, stop)
 
 
 def CEILDIV(a, b):
@@ -65,28 +98,28 @@ def IF_THEN_ELSE(cond, t, f):
 
 
 def SET_FLAG(src, dst, eid):
-    _S.events.append(("set_flag", (src, dst, eid), _cur_scope(), _S.line))
+    _record("set_flag", (src, dst, eid))
 
 
 def WAIT_FLAG(src, dst, eid):
-    _S.events.append(("wait_flag", (src, dst, eid), _cur_scope(), _S.line))
+    _record("wait_flag", (src, dst, eid))
 
 
 def SET_CROSS_FLAG(pipe, flag, mode=2):
-    _S.events.append(("set_cross_flag", (pipe, flag, mode), _cur_scope(), _S.line))
+    _record("set_cross_flag", (pipe, flag, mode))
 
 
 def WAIT_CROSS_FLAG(flag, pipe=""):
-    _S.events.append(("wait_cross_flag", (flag, pipe), _cur_scope(), _S.line))
+    _record("wait_cross_flag", (flag, pipe))
 
 
 def BARRIER_ALL():
-    _S.events.append(("barrier_all", None, _cur_scope(), _S.line))
+    _record("barrier_all", None)
 
 
 def PIPE_BARRIER(pipe):
-    _S.events.append(("pipe_barrier", pipe, _cur_scope(), _S.line))
+    _record("pipe_barrier", pipe)
 
 
 def SYNC_ALL():
-    _S.events.append(("sync_all", None, _cur_scope(), _S.line))
+    _record("sync_all", None)

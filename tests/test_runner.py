@@ -25,7 +25,8 @@ def test_runner_captures_line_numbers(tmp_path):
     )
     events, _, _ = run_dsl(str(dsl))
     set_evt = [e for e in events if e[0] == "set_flag"][0]
-    assert set_evt[3] == 3
+    # 5-tuple: (kind, args, scope, iter_ctx, line)
+    assert set_evt[4] == 3
 
 
 def test_runner_executes_loops(tmp_path):
