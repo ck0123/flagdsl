@@ -7,10 +7,9 @@ Search order:
   3. ../../tilelang-ascend/examples relative to this file (sibling checkout)
 
 If none exists, regression tests MUST FAIL (not skip) — otherwise the zero-
-false-positives guarantee cannot be verified. See plan Task 20.
+false-positives guarantee cannot be verified.
 """
 import os
-import pytest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).parent.parent
@@ -35,17 +34,3 @@ def resolve_orig_examples() -> Path:
         f"  populate tests/fixtures/orig/, OR\n"
         f"  ensure sibling checkout at {SIBLING_EXAMPLES}"
     )
-
-
-@pytest.fixture
-def orig_examples():
-    """Return Path to the tilelang-ascend examples directory."""
-    return resolve_orig_examples()
-
-
-@pytest.fixture
-def dsl_fixture_dir():
-    """Return Path to the directory of hand-written .flagdsl.py files."""
-    d = Path(__file__).parent / "fixtures" / "dsl"
-    d.mkdir(parents=True, exist_ok=True)
-    return d

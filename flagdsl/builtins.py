@@ -89,15 +89,19 @@ def SERIAL(n, stop=None):
     return _SerialIter(n, stop)
 
 
+# Aliases for tilelang's T.Pipelined / T.Parallel.
+# Skeleton generator emits uppercased names (PIPELINED, PARALLEL), so we provide
+# both casings.
 def Pipelined(n, stop=None):
-    """Alias for SERIAL — tilelang's pipelined loop. Treat same as serial for analysis."""
+    """Alias for SERIAL — tilelang's pipelined loop."""
     return _SerialIter(n, stop)
 
 
+PIPELINED = Pipelined
+
+
 def Parallel(*args):
-    """T.Parallel — multi-dim parallel loop. Treat each dim as a serial range
-    for analysis (sum of all iter combinations). For simplicity we use the
-    product of all dims as a single iter range."""
+    """T.Parallel — multi-dim parallel loop. Treat as flattened serial iter."""
     if len(args) == 1:
         return _SerialIter(args[0])
     elif len(args) == 2:
@@ -107,6 +111,9 @@ def Parallel(*args):
         for a in args:
             n *= int(a)
         return _SerialIter(n)
+
+
+PARALLEL = Parallel
 
 
 def CEILDIV(a, b):

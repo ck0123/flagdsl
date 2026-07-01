@@ -66,7 +66,7 @@ def evaluate():
     total = len(results)
     passed = sum(1 for r in results if r.get("is_clean"))
     verifier_failed = sum(1 for r in results if not r.get("verifier_passed", True))
-    print(f"\n=== Summary ===")
+    print("\n=== Summary ===")
     print(f"Total: {total}")
     print(f"Clean (is_clean=True): {passed}/{total} ({100*passed//max(total,1)}%)")
     print(f"Verifier failures: {verifier_failed}/{total}")

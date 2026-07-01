@@ -33,18 +33,6 @@ def test_r6_passes_when_alternating_within_scope():
     assert vs == []
 
 
-def test_r6_passes_when_alternating_within_scope():
-    """Set and wait alternating per iteration — no R6 fire."""
-    events = [
-        _ev("set_cross_flag", ("FIX", 0, 2), "C", 2),
-        _ev("wait_cross_flag", (0, ""), "V", 5),
-        _ev("set_cross_flag", ("FIX", 0, 2), "C", 8),
-        _ev("wait_cross_flag", (0, ""), "V", 11),
-    ]
-    vs = R6_LoopCrossFlagOrder().check(events, {}, {})
-    assert vs == []
-
-
 def test_r6_is_currently_no_op_due_to_sequential_scope_semantics():
     """R6 is reserved — DSL event stream is per-scope sequential, so cross-scope
     ordering cannot be reliably detected. R2 (count + scope check) is authoritative.

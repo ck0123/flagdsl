@@ -7,7 +7,6 @@ from flagdsl.verifier import verify
 from flagdsl.runner import run_dsl
 from flagdsl.address_reader import extract_address_info
 from flagdsl.allowlist import load_allowlist, apply_allowlist
-from flagdsl.rules import ALL_RULES
 from engine.checker import run_rules
 
 

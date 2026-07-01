@@ -89,7 +89,6 @@ class R9_AnnotateComplete(Rule):
 
         vs = []
         for hw_scope, items in by_hw_scope.items():
-            names = [n for n, _ in items]
             ann_count = sum(1 for _, a in items if a)
             if 0 < ann_count < len(items):
                 for name, annotated in items:

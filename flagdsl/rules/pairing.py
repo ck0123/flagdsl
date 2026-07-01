@@ -42,7 +42,6 @@ class R1_SetWaitPair(Rule):
         vs = []
         for e in events:
             if e.kind == "set_flag":
-                key = (e.scope, e.iter_ctx)
                 # Hardware semantics: a new set_flag with same (src,dst,eid)
                 # overrides any pending one (the old signal is discarded).
                 # BUT: this is only legal at the *same iter_ctx level* — within

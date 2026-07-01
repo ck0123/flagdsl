@@ -7,10 +7,7 @@ After the iter_ctx refactor:
 
 All three are kept in the registry to preserve rule IDs.
 """
-from collections import defaultdict
-
 from flagdsl.rules.base import Rule
-from flagdsl.ir import Violation, Severity
 
 
 class R5_LoopEventIdAlternation(Rule):

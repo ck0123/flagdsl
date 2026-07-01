@@ -6,12 +6,9 @@ semantic bug only rules can catch. Each test asserts the expected rule fires.
 
 This validates rule recall — the 28-file regression validates precision.
 """
-import pytest
-from pathlib import Path
 from flagdsl import check
 from flagdsl.rules import (
     R1_SetWaitPair, R2_CrossFlagScopePair, R3_PipeLiteral, R12_DeadWait,
-    ALL_RULES,
 )
 from flagdsl.ir import Event
 

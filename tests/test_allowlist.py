@@ -1,6 +1,4 @@
 """Tests for allowlist mechanism."""
-import pytest
-from pathlib import Path
 from flagdsl.allowlist import load_allowlist, apply_allowlist, _parse_yaml_simple
 from flagdsl.ir import Violation, Severity
 

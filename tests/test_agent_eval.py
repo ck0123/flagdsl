@@ -1,3 +1,4 @@
+from pathlib import Path
 """Smoke test for agent rewrite eval harness.
 
 Full eval requires agent runtime (skeleton or LLM). This smoke test verifies:
@@ -5,8 +6,6 @@ Full eval requires agent runtime (skeleton or LLM). This smoke test verifies:
 2. eval script imports and has expected API
 3. At least 1 file can be processed (skeleton + check) end-to-end
 """
-import pytest
-from pathlib import Path
 
 
 HOLDOUT_DIR = Path(__file__).parent / "fixtures" / "holdout"
