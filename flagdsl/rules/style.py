@@ -4,7 +4,11 @@ from flagdsl.ir import Violation, Severity
 
 
 class R11_ExcessiveBarrier(Rule):
-    """R11: 3+ consecutive barrier_all calls — likely redundant."""
+    """R11: 3+ consecutive barrier_all calls on *distinct source lines* — likely redundant.
+
+    Loop-unrolled barriers (same source line repeated) don't count.
+    This avoids false positives on `for k in SERIAL(N): BARRIER_ALL(); BARRIER_ALL()`.
+    """
     id = "R11"
     THRESHOLD = 3
 
@@ -12,21 +16,29 @@ class R11_ExcessiveBarrier(Rule):
         vs = []
         run = 0
         last_line = None
+        seen_lines_in_run = set()
         for e in events:
             if e.kind == "barrier_all":
-                run += 1
+                if e.line in seen_lines_in_run:
+                    # Same source line (loop) — don't accumulate; reset to fresh
+                    run = 1
+                    seen_lines_in_run = {e.line}
+                else:
+                    run += 1
+                    seen_lines_in_run.add(e.line)
                 last_line = e.line
             else:
                 if run >= self.THRESHOLD:
                     vs.append(Violation(
                         rule_id="R11", severity=Severity.WARN, line=last_line,
-                        message=f"{run} consecutive barrier_all calls — likely redundant",
+                        message=f"{run} consecutive barrier_all calls on distinct lines — likely redundant",
                         suggestion="remove extras or insert computation between barriers"))
                 run = 0
+                seen_lines_in_run = set()
         if run >= self.THRESHOLD:
             vs.append(Violation(
                 rule_id="R11", severity=Severity.WARN, line=last_line,
-                message=f"{run} consecutive barrier_all calls at end of scope",
+                message=f"{run} consecutive barrier_all calls on distinct lines",
                 suggestion="remove extras"))
         return vs
 
