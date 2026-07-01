@@ -66,18 +66,8 @@ def test_r2_passes_cross_scope_pair():
     assert R2_CrossFlagScopePair().check(events, {}, {}) == []
 
 
-def test_r2_fails_when_cross_flag_in_same_scope():
-    events = [
-        _ev("enter_scope", "C", "K", 1),
-        _ev("set_cross_flag", ("FIX", 0, 2), "C", 2),
-        _ev("wait_cross_flag", (0, ""), "C", 3),
-        _ev("exit_scope", "C", "K", 4),
-    ]
-    vs = R2_CrossFlagScopePair().check(events, {}, {})
-    assert any(v.rule_id == "R2" for v in vs)
-
-
 def test_r2_fails_when_set_without_wait():
+    """Total sets > total waits → unbalanced → ERROR."""
     events = [
         _ev("enter_scope", "C", "K", 1),
         _ev("set_cross_flag", ("FIX", 0, 2), "C", 2),
@@ -85,6 +75,40 @@ def test_r2_fails_when_set_without_wait():
     ]
     vs = R2_CrossFlagScopePair().check(events, {}, {})
     assert any(v.rule_id == "R2" for v in vs)
+
+
+def test_r2_fails_when_all_in_same_scope():
+    """Both set and wait in same scope → lockup."""
+    events = [
+        _ev("set_cross_flag", ("FIX", 0, 2), "C", 2),
+        _ev("wait_cross_flag", (0, ""), "C", 3),
+    ]
+    vs = R2_CrossFlagScopePair().check(events, {}, {})
+    assert any(v.rule_id == "R2" for v in vs)
+
+
+def test_r2_passes_ping_pong_async():
+    """C sets 4x, V waits 4x — counts match, scopes differ → OK.
+    This is the legitimate ping-pong pattern that the strict R2 broke on."""
+    events = []
+    for _ in range(4):
+        events.append(_ev("set_cross_flag", ("FIX", 0, 2), "C", 10))
+    for _ in range(4):
+        events.append(_ev("wait_cross_flag", (0, ""), "V", 20))
+    assert R2_CrossFlagScopePair().check(events, {}, {}) == []
+
+
+def test_r2_fails_on_count_mismatch():
+    events = [
+        _ev("set_cross_flag", ("FIX", 0, 2), "C", 1),
+        _ev("set_cross_flag", ("FIX", 0, 2), "C", 2),
+        _ev("wait_cross_flag", (0, ""), "V", 3),  # only 1 wait for 2 sets
+    ]
+    vs = R2_CrossFlagScopePair().check(events, {}, {})
+    assert any(v.rule_id == "R2" for v in vs)
+
+
+# ---- R12: wait_flag references eventId never set anywhere ----
 
 
 # ---- R12: wait_flag references eventId never set anywhere ----

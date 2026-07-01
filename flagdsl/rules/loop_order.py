@@ -48,46 +48,20 @@ class R5_LoopEventIdAlternation(Rule):
 
 
 class R6_LoopCrossFlagOrder(Rule):
-    """R6: in a loop, cross_flag(eid) reuse must follow set@N → wait@N → set@N+1 → wait@N+1.
+    """R6: reserved for future use.
 
-    Flags consecutive sets-without-wait or waits-without-set across iterations.
-    Single set/wait pair does NOT trigger (only flags loop reuse).
+    Original intent was to catch per-iteration cross_flag ordering bugs, but the
+    DSL event stream is sequential per-scope (C runs entirely, then V), so
+    "consecutive same-scope same-kind" is the *normal* pattern in loops.
+
+    R2 (count + cross-scope requirement) handles the substantive correctness.
+    R6 is kept as a no-op to preserve the rule registry slot for a future
+    pid-aware analysis.
     """
     id = "R6"
 
     def check(self, events, buffers, address_map):
-        vs = []
-        eid_seq = defaultdict(list)  # eid -> list of (kind, scope, line)
-        for e in events:
-            if e.kind == "set_cross_flag":
-                _, flag, _ = e.args
-                eid_seq[flag].append(("set", e.scope, e.line))
-            elif e.kind == "wait_cross_flag":
-                flag = e.args[0]
-                eid_seq[flag].append(("wait", e.scope, e.line))
-
-        for flag, seq in eid_seq.items():
-            if len(seq) < 2:
-                continue
-            for i in range(1, len(seq)):
-                prev_kind, _, prev_line = seq[i - 1]
-                cur_kind, _, cur_line = seq[i]
-                # wait → set is OK (iter N's wait then iter N+1's set)
-                if prev_kind == "wait" and cur_kind == "set":
-                    continue
-                if prev_kind == "set" and cur_kind == "set":
-                    vs.append(Violation(
-                        rule_id="R6", severity=Severity.ERROR, line=cur_line,
-                        message=f"set_cross_flag({flag}) at L{cur_line} follows set at L{prev_line} "
-                                f"without intervening wait",
-                        suggestion=f"add wait_cross_flag({flag}) between iterations"))
-                if prev_kind == "wait" and cur_kind == "wait":
-                    vs.append(Violation(
-                        rule_id="R6", severity=Severity.ERROR, line=cur_line,
-                        message=f"wait_cross_flag({flag}) at L{cur_line} follows wait at L{prev_line} "
-                                f"without intervening set",
-                        suggestion=f"add set_cross_flag({flag}) between iterations"))
-        return vs
+        return []
 
 
 class R7_PingPongSafety(Rule):

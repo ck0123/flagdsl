@@ -53,43 +53,68 @@ class R1_SetWaitPair(Rule):
 
 
 class R2_CrossFlagScopePair(Rule):
-    """R2: set_cross_flag(eid) and wait_cross_flag(eid) must be in different scopes."""
+    """R2: for each cross_flag eid, the count of set_cross_flag and wait_cross_flag
+    must match, and they must occur in different scopes.
+
+    Cross-scope flag is asynchronous: C sets, V waits (later, in a separate code path).
+    So we don't enforce strict alternation in event-stream order — only that:
+      (a) total sets == total waits per eid
+      (b) sets and waits for the same eid are not exclusively in the same scope
+    """
     id = "R2"
 
     def check(self, events, buffers, address_map):
-        pending = {}  # eid -> (line, scope)
-        vs = []
+        # Per-eid: count sets and waits per scope
+        # eid -> {"set": {scope: count}, "wait": {scope: count}}
+        per_eid = {}
         for e in events:
             if e.kind == "set_cross_flag":
                 _, flag, _ = e.args
-                if flag in pending and pending[flag][1] == e.scope:
-                    vs.append(Violation(
-                        rule_id="R2", severity=Severity.ERROR, line=e.line,
-                        message=f"set_cross_flag({flag}) at L{e.line} in scope {e.scope} "
-                                f"but already set at L{pending[flag][0]} in same scope",
-                        suggestion="cross_flag must pair across C/V scopes"))
-                pending[flag] = (e.line, e.scope)
+                d = per_eid.setdefault(flag, {"set": {}, "wait": {}, "set_lines": [], "wait_lines": []})
+                d["set"][e.scope] = d["set"].get(e.scope, 0) + 1
+                d["set_lines"].append(e.line)
             elif e.kind == "wait_cross_flag":
                 flag = e.args[0]
-                if flag not in pending:
+                d = per_eid.setdefault(flag, {"set": {}, "wait": {}, "set_lines": [], "wait_lines": []})
+                d["wait"][e.scope] = d["wait"].get(e.scope, 0) + 1
+                d["wait_lines"].append(e.line)
+
+        vs = []
+        for flag, d in per_eid.items():
+            total_set = sum(d["set"].values())
+            total_wait = sum(d["wait"].values())
+            if total_set == 0:
+                # wait without any set anywhere
+                for line in d["wait_lines"]:
                     vs.append(Violation(
-                        rule_id="R2", severity=Severity.ERROR, line=e.line,
-                        message=f"wait_cross_flag({flag}) at L{e.line} has no preceding set_cross_flag",
+                        rule_id="R2", severity=Severity.ERROR, line=line,
+                        message=f"wait_cross_flag({flag}) at L{line} has no set_cross_flag anywhere",
                         suggestion=f"add set_cross_flag(..., {flag}) in the other scope"))
-                else:
-                    set_line, set_scope = pending[flag]
-                    if set_scope == e.scope:
-                        vs.append(Violation(
-                            rule_id="R2", severity=Severity.ERROR, line=e.line,
-                            message=f"wait_cross_flag({flag}) at L{e.line} in scope {e.scope} "
-                                    f"matches set at L{set_line} in same scope (must be cross-scope)",
-                            suggestion="move set or wait to a different scope"))
-                    del pending[flag]
-        for flag, (line, scope) in pending.items():
-            vs.append(Violation(
-                rule_id="R2", severity=Severity.ERROR, line=line,
-                message=f"set_cross_flag({flag}) at L{line} in scope {scope} has no matching wait_cross_flag",
-                suggestion=f"add wait_cross_flag({flag}) in the other scope"))
+                continue
+            if total_wait == 0:
+                for line in d["set_lines"]:
+                    vs.append(Violation(
+                        rule_id="R2", severity=Severity.ERROR, line=line,
+                        message=f"set_cross_flag({flag}) at L{line} has no wait_cross_flag anywhere",
+                        suggestion=f"add wait_cross_flag({flag}) in the other scope"))
+                continue
+            # Count mismatch
+            if total_set != total_wait:
+                vs.append(Violation(
+                    rule_id="R2", severity=Severity.ERROR, line=d["set_lines"][0],
+                    message=f"cross_flag({flag}): {total_set} set_cross_flag vs {total_wait} wait_cross_flag "
+                            f"(counts must match)",
+                    suggestion="each set must be paired with exactly one wait"))
+            # All sets AND all waits in same scope = same-scope lockup
+            set_scopes = set(d["set"].keys())
+            wait_scopes = set(d["wait"].keys())
+            if set_scopes == wait_scopes and len(set_scopes) == 1:
+                only_scope = next(iter(set_scopes))
+                vs.append(Violation(
+                    rule_id="R2", severity=Severity.ERROR, line=d["set_lines"][0],
+                    message=f"cross_flag({flag}): all sets and waits in scope {only_scope} "
+                            f"(must be cross-scope)",
+                    suggestion="move set or wait to a different scope"))
         return vs
 
 
