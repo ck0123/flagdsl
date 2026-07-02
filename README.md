@@ -125,6 +125,7 @@ v2/
 
 ## References
 
+- **End-to-end workflow + ST watchdog**: `docs/v2/WORKFLOW.md` — agent + opencode + glm-5.2 + v2 data flow, two-layer ST, fixture layout, empirical results
 - Current handoff state: `docs/v2/CURRENT-STATE.md`
 - v2 design notes: `v2/DESIGN.md`
 - Hardware dataflow notes: `docs/refs/ascend-dataflow.md`
