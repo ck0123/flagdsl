@@ -1,4 +1,4 @@
-from flagdsl.builtins import *
+from v2.runtime.builtins import *
 
 CAL_DTYPE = 'float32'
 CAST_LOW2HIGH = 'CAST_NONE'

@@ -1,6 +1,6 @@
 # flagDSL rewrite of lightning_indexer/example_lightning_indexer.py
 # Pattern: nested loops in C, single set_cross_flag at end of C, single wait in V.
-from flagdsl.builtins import *
+from v2.runtime.builtins import *
 
 N2 = 1
 G = 1

@@ -1,6 +1,6 @@
 # flagDSL rewrite of sparse_flash_attention/example_sparse_flash_attn_gqa.py
 # 12 cross_flag ops (6 set + 6 wait). Adds cross_flag 8 (init/teardown).
-from flagdsl.builtins import *
+from v2.runtime.builtins import *
 
 NI = 1
 v_block = 1

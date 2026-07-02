@@ -1,6 +1,6 @@
 # flagDSL rewrite of sparse_flash_attention/example_sparse_flash_attn_mask.py
 # 10 cross_flag ops (5 set + 5 wait). Outer loop over core_index.
-from flagdsl.builtins import *
+from v2.runtime.builtins import *
 
 seq_len = 64
 REPLICATE_H = 1

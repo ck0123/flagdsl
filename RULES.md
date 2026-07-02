@@ -1,5 +1,31 @@
 # 检查规则集
 
+> **v2 当前实现（2026-07-02）**：当前重构入口是 `v2.runtime.runner.run_dsl(...)`。
+> v2 使用 core-based simulator，而不是下方 v0.1.0 的扁平事件流规则体系。
+> 当前活跃规则为 R2、R12、R14、R15、R16，以及 simulator 产生的 DEADLOCK。
+> v0.1.0 规则说明保留在本文后半部分作为历史参考。
+
+## v2 当前规则矩阵
+
+| Rule | Severity | 触发条件 |
+|------|----------|----------|
+| R2 | ERROR | `cross_flag mode=2` set/wait 数量不符合 C->V broadcast 或 V->C collect 比例 |
+| R12 | ERROR | intra `set_flag` / `wait_flag` 按 `(src,dst,eid)` 计数不匹配 |
+| R14 | ERROR | 显式 C/V scope 下 intra flag 使用了另一个 core type 独占的 pipe |
+| R15 | ERROR | `set_cross_flag(pipe, ...)` 的 issuing pipe 不属于当前显式 C/V scope |
+| R16 | ERROR | flag 状态机出现覆盖、空 wait、iter_ctx 不匹配或完整模拟后的 pending 残留 |
+| DEADLOCK | ERROR | simulator 在 stall limit 内无进展，附带等待 actor 和源码行诊断 |
+
+实现位置：
+
+- `v2/rules/r2_cross_flag_pair.py`
+- `v2/rules/r12_intra_flag_pair.py`
+- `v2/rules/r14_scope_pipe_legality.py`
+- `v2/rules/r16_flag_state_iter.py`
+- `v2/runtime/simulator.py`
+
+---
+
 > **Status: v0.1.0 (2026-07-02)** — 13 条规则中 10 条活跃，3 条 no-op（详见每条说明）。
 > 每条规则的"实际行为"小节是权威说明，覆盖设计阶段的初始描述。
 

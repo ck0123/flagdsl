@@ -1,6 +1,6 @@
 # flagDSL rewrite of linear_attention_and_rnn/opt_gdn/opt_gdn_chunk_h.py
 # 28 flag ops, C+V. C has cross_flag ping-pong (0,1,2,3); V has set_flag chains.
-from flagdsl.builtins import *
+from v2.runtime.builtins import *
 
 chunk_num = 2
 

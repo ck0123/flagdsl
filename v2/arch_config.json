@@ -1,0 +1,61 @@
+{
+  "default_arch": "a2a3",
+  "default_num_cores": 1,
+  "placeholders": {"M": 128, "N": 128, "K": 512, "K_loop": 4, "Q_seq": 128, "KV_seq": 512, "num_cores": 1},
+  "arches": {
+    "a2a3": {
+      "name": "A2/A3 (Atlas 910B/310P, NPU_ARCH 2201/3100)",
+      "core_config": {"cube_cores_per_aicore": 1, "vector_cores_per_aicore": 2},
+      "cube_core_units": ["MTE2", "MTE1", "CUBE", "FixPipe"],
+      "vec_core_units": ["MTE2", "VEC", "MTE3", "Scalar"],
+      "pipe_to_unit": {"mte2": "MTE2", "mte1": "MTE1", "m": "CUBE", "fix": "FixPipe", "v": "VEC", "mte3": "MTE3", "s": "Scalar"},
+      "units": [
+        {"name": "MTE2",    "role": "load",    "scope": "C", "paths": ["GM->L1", "GM->UB"]},
+        {"name": "MTE1",    "role": "load",    "scope": "C", "paths": ["L1->L0AB", "L1->BT"]},
+        {"name": "CUBE",    "role": "compute", "scope": "C", "paths": ["L0AB->L0C", "L0AB+BT->L0C"]},
+        {"name": "FixPipe", "role": "store",   "scope": "C", "paths": ["L0C->L1", "L0C->GM"]},
+        {"name": "VEC",     "role": "compute", "scope": "V", "paths": ["UB->UB"]},
+        {"name": "Scalar",  "role": "compute", "scope": "V", "paths": []},
+        {"name": "MTE3",    "role": "store",   "scope": "V", "paths": ["UB->GM", "L1->GM"]}
+      ],
+      "c_to_v_pipes": ["fix"],
+      "v_to_c_pipes": ["mte3"],
+      "intra_flag_pairs": [
+        ["MTE2", "MTE1"], ["MTE2", "VEC"], ["MTE2", "Scalar"],
+        ["MTE1", "CUBE"],
+        ["CUBE", "FixPipe"],
+        ["FixPipe", "VEC"], ["FixPipe", "Scalar"],
+        ["VEC", "MTE3"], ["VEC", "Scalar"],
+        ["Scalar", "MTE2"], ["Scalar", "VEC"], ["Scalar", "MTE3"],
+        ["MTE3", "MTE2"], ["MTE3", "Scalar"]
+      ]
+    },
+    "a5": {
+      "name": "A5 (Atlas 950PR/DT, NPU_ARCH 5102)",
+      "core_config": {"cube_cores_per_aicore": 1, "vector_cores_per_aicore": 2},
+      "cube_core_units": ["MTE2", "MTE1", "CUBE", "FixPipe"],
+      "vec_core_units": ["MTE2", "VEC", "MTE3", "Scalar"],
+      "pipe_to_unit": {"mte2": "MTE2", "mte1": "MTE1", "m": "CUBE", "fix": "FixPipe", "v": "VEC", "mte3": "MTE3", "s": "Scalar"},
+      "units": [
+        {"name": "MTE2",    "role": "load",    "scope": "C", "paths": ["GM->L1", "GM->UB"]},
+        {"name": "MTE1",    "role": "load",    "scope": "C", "paths": ["L1->L0AB", "L1->BT", "L1->UB"]},
+        {"name": "CUBE",    "role": "compute", "scope": "C", "paths": ["L0AB->L0C", "L0AB+BT->L0C"]},
+        {"name": "FixPipe", "role": "store",   "scope": "C", "paths": ["L0C->UB", "L0C->L1", "L0C->GM"]},
+        {"name": "VEC",     "role": "compute", "scope": "V", "paths": ["UB->UB"]},
+        {"name": "Scalar",  "role": "compute", "scope": "V", "paths": []},
+        {"name": "MTE3",    "role": "store",   "scope": "V", "paths": ["UB->GM", "UB->L1", "L1->GM"]}
+      ],
+      "c_to_v_pipes": ["fix", "mte1"],
+      "v_to_c_pipes": ["mte3"],
+      "intra_flag_pairs": [
+        ["MTE2", "MTE1"], ["MTE2", "VEC"], ["MTE2", "Scalar"],
+        ["MTE1", "CUBE"],
+        ["CUBE", "FixPipe"],
+        ["FixPipe", "VEC"], ["FixPipe", "Scalar"],
+        ["VEC", "MTE3"], ["VEC", "Scalar"],
+        ["Scalar", "MTE2"], ["Scalar", "VEC"], ["Scalar", "MTE3"],
+        ["MTE3", "MTE2"], ["MTE3", "Scalar"]
+      ]
+    }
+  }
+}

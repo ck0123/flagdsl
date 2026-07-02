@@ -1,6 +1,6 @@
 # flagDSL rewrite of causal_conv1d/causal_conv1d.py
 # 12 flag ops. Pipeline loop with cur/nxt = i%2 /(i+1)%2 ping-pong.
-from flagdsl.builtins import *
+from v2.runtime.builtins import *
 
 num_tokens = 16
 num_iterations = (num_tokens + 3) // 4  # = 4

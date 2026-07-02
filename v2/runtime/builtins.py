@@ -1,73 +1,79 @@
-"""Flag DSL builtins. Replace tilelang.T in agent-rewritten kernels.
+"""v2 builtins: same API surface as v0.1.0, but records Instructions for v2 simulator.
 
-Events carry iter_ctx: tuple of loop variable values. This lets rules analyze
-each iteration independently (R1 strict per-iter, R2 cross-scope count check).
+When the DSL file is exec'd, these builtins capture flag ops as Instruction
+objects with current iter_ctx, then a runner dispatches them per-unit to the
+async Simulator.
+
+Notes:
+- SCOPE/SERIAL/PIPELINED/PARALLEL push/pop iter stack so iter_ctx captures
+  actual numeric values.
+- SET_FLAG/WAIT_FLAG/SET_CROSS_FLAG/WAIT_CROSS_FLAG/BARRIER_ALL/PIPE_BARRIER/SYNC_ALL
+  record Instructions.
+- data_op (T.copy/T.gemm) is not captured here — fixtures use stripped `pass`
+  placeholders, and v2 doesn't model data flow. Only flag ops matter.
 """
 
 
 class _State:
     def __init__(self):
-        self.events = []          # list of (kind, args, scope, iter_ctx, line)
-        self.scope_stack = []     # list[str]
-        self.iter_stack = []      # list[int] — loop variable values
-        self.buffers = {}         # name -> (scope, shape, dtype)
-        self.address_map = {}     # code_scope -> {buf_name: offset}
+        self.instructions = []      # list[Instruction]
+        self.scope_stack = []       # list[str]
+        self.iter_stack = []        # list[int]
         self.line = 0
-
-    def __repr__(self):
-        return f"_State(events={len(self.events)}, scope={self.scope_stack}, iter={self.iter_stack})"
 
 
 _S = _State()
 
 
 def _reset():
-    _S.events.clear()
+    _S.instructions.clear()
     _S.scope_stack.clear()
     _S.iter_stack.clear()
-    _S.buffers.clear()
-    _S.address_map.clear()
     _S.line = 0
 
 
-def _cur_scope():
+def _cur_scope() -> str:
     return _S.scope_stack[-1] if _S.scope_stack else "K"
 
 
-def _cur_iter_ctx():
+def _cur_iter_ctx() -> tuple:
     return tuple(_S.iter_stack)
 
 
-def _record(kind, args):
-    """Helper: append event with current scope/iter_ctx/line."""
-    _S.events.append((kind, args, _cur_scope(), _cur_iter_ctx(), _S.line))
+def _record(kind: str, args: tuple):
+    """Append an Instruction with current scope/iter_ctx/line."""
+    from ..model.ir import Instruction
+    _S.instructions.append(Instruction(
+        kind=kind, args=args, iter_ctx=_cur_iter_ctx(),
+        line=_S.line, scope=_cur_scope(),
+        issue_order=len(_S.instructions),
+    ))
+
+
+def _set_line(n: int):
+    _S.line = n
 
 
 class _ScopeCtx:
-    def __init__(self, name):
+    def __init__(self, name: str):
         self.name = name
 
     def __enter__(self):
         _S.scope_stack.append(self.name)
-        _record("enter_scope", self.name)
+        _record("enter_scope", (self.name,))
         return self
 
     def __exit__(self, *exc):
-        _record("exit_scope", self.name)
+        _record("exit_scope", (self.name,))
         _S.scope_stack.pop()
 
 
-def SCOPE(name):
+def SCOPE(name: str):
     return _ScopeCtx(name)
 
 
 class _SerialIter:
-    """Like range() but pushes the iter value to _S.iter_stack on each step.
-
-    This lets rules distinguish events from different iterations — critical
-    for ping-pong patterns (pid = i % 2) where same flag op produces different
-    eid values per iter.
-    """
+    """Like range() but pushes iter value to _S.iter_stack on each step."""
     def __init__(self, n, stop=None):
         if stop is None:
             self.start, self.stop = 0, int(n)
@@ -89,11 +95,7 @@ def SERIAL(n, stop=None):
     return _SerialIter(n, stop)
 
 
-# Aliases for tilelang's T.Pipelined / T.Parallel.
-# Skeleton generator emits uppercased names (PIPELINED, PARALLEL), so we provide
-# both casings.
 def Pipelined(n, stop=None):
-    """Alias for SERIAL — tilelang's pipelined loop."""
     return _SerialIter(n, stop)
 
 
@@ -101,7 +103,6 @@ PIPELINED = Pipelined
 
 
 def Parallel(*args):
-    """T.Parallel — multi-dim parallel loop. Treat as flattened serial iter."""
     if len(args) == 1:
         return _SerialIter(args[0])
     elif len(args) == 2:
@@ -141,12 +142,12 @@ def WAIT_CROSS_FLAG(flag, pipe=""):
 
 
 def BARRIER_ALL():
-    _record("barrier_all", None)
+    _record("barrier_all", ())
 
 
 def PIPE_BARRIER(pipe):
-    _record("pipe_barrier", pipe)
+    _record("pipe_barrier", (pipe,))
 
 
 def SYNC_ALL():
-    _record("sync_all", None)
+    _record("sync_all", ())

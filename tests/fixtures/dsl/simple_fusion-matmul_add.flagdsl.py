@@ -2,7 +2,7 @@
 # Original: tilelang-ascend/examples/simple_fusion/matmul_add.py
 # All T.copy / T.gemm_v0 / T.tile.add stripped to pass.
 # T.alloc_* / T.annotate_address removed (R8/R10 read orig via address_reader).
-from flagdsl.builtins import *
+from v2.runtime.builtins import *
 
 M = N = K = 1024
 block_M, block_N, block_K = 128, 256, 64

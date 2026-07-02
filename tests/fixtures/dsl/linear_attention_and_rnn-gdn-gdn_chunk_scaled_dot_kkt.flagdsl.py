@@ -1,6 +1,6 @@
 # flagDSL rewrite of linear_attention_and_rnn/gdn/gdn_chunk_scaled_dot_kkt.py
 # C: set_cross_flag(0); V: wait_cross_flag(0).
-from flagdsl.builtins import *
+from v2.runtime.builtins import *
 
 bk_num = 4
 

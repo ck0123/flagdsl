@@ -1,6 +1,6 @@
 # flagDSL rewrite of lightning_indexer/example_lightning_indexer_dynamic_shape.py
 # Same pattern as example_lightning_indexer.
-from flagdsl.builtins import *
+from v2.runtime.builtins import *
 
 N2 = 1
 G = 1

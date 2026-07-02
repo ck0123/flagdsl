@@ -1,7 +1,7 @@
 # flagDSL rewrite of linear_attention_and_rnn/opt_gdn/opt_gdn_solve_tril.py
 # 40 flag ops. Three V/C scope pairs. Symbolic cross_flag ids (ii).
 # Uses Python-native range() (not T.serial) so iter_ctx doesn't track these.
-from flagdsl.builtins import *
+from v2.runtime.builtins import *
 
 # === First V/C pair (workspace init) ===
 with SCOPE("V"):

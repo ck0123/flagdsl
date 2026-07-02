@@ -1,6 +1,6 @@
 # flagDSL rewrite of linear_attention_and_rnn/linear_attention_normalize.py
 # Two C/V scope pairs, each with one set/wait cross_flag.
-from flagdsl.builtins import *
+from v2.runtime.builtins import *
 
 lb_num = 4
 db_num = 4

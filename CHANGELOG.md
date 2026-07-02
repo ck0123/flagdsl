@@ -1,5 +1,30 @@
 # Changelog
 
+## v2 active baseline (2026-07-02)
+
+### Added
+- Core-based simulator model for 1 CubeCore + 2 VectorCore per AICore.
+- `ActorSpec`-driven actors such as `CUBE.MTE2`, `VEC0.VEC`, and `VEC1.MTE3`.
+- Intra flag isolation by `(aicore_id, core_type, core_idx, src_unit, dst_unit, eid)`.
+- `cross_flag mode=2` C->V broadcast and V->C collect semantics.
+- `IssueOrderGate` to preserve same-core source issue order across pipe actors.
+- `R12` intra flag count rule.
+- `R14/R15` explicit scope/pipe legality rules.
+- `R16` flag state and iter relation rule.
+- 29 fixture pytest regression suite under `v2/tests/test_fixture_regression.py`.
+
+### Changed
+- Current entry point is `v2.runtime.runner.run_dsl(...)`.
+- Runtime topology fields are now `cube_cores_per_aicore` and
+  `vector_cores_per_aicore`.
+- Legacy `scope="K"` is inferred by pipe but executes once to preserve old
+  fixture behavior.
+
+### Test Coverage
+- `python3 -m pytest v2/tests -q` -> 46 passed.
+- 29/29 `.flagdsl.py` fixtures pass with zero `R2/R12/R14/R15/R16/DEADLOCK`
+  violations.
+
 ## 0.1.0 (2026-07-02)
 
 ### Added

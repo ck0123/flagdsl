@@ -1,7 +1,7 @@
 # flagDSL rewrite of linear_attention_and_rnn/linear_attention_causal.py
 # Pattern: per-work-item ping-pong, cross_flag(0) and cross_flag(1) alternate
 # between C and V scopes.
-from flagdsl.builtins import *
+from v2.runtime.builtins import *
 
 B = 1
 H = 1

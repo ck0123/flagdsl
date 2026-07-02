@@ -1,4 +1,4 @@
-from flagdsl.builtins import *
+from v2.runtime.builtins import *
 
 pass  # stripped: tilelang.disable_cache()
 def block_sparse_mqa_attn_return_logits(seq_len, seq_len_kv, kv_block_size, topk, heads, index_dim, block_N, num_stages, threads, num_pairs):

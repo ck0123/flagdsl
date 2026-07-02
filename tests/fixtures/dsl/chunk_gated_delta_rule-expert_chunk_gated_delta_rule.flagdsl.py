@@ -6,7 +6,7 @@
 # - Nested loops: NT_i outer, j inner (0/1)
 # - Conditional: if i+1 < NT_i, set prefetch flag for next iter
 
-from flagdsl.builtins import *
+from v2.runtime.builtins import *
 
 # kernel params (defaults)
 N, H, T_total, Hg, K, V = 1, 1, 64, 1, 16, 64

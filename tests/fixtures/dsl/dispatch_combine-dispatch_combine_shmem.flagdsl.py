@@ -1,7 +1,7 @@
 # flagDSL rewrite of dispatch_combine/dispatch_combine_shmem.py
 # Has a sync_func helper that calls set_flag/wait_flag with symbolic args.
 # Main kernel uses T.Scope("C") and T.Scope("V") without explicit cross_flag.
-from flagdsl.builtins import *
+from v2.runtime.builtins import *
 
 
 def sync_func(src, dst, event_id):

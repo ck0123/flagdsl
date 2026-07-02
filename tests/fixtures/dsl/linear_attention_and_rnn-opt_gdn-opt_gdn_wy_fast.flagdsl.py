@@ -1,6 +1,6 @@
 # flagDSL rewrite of linear_attention_and_rnn/opt_gdn/opt_gdn_wy_fast.py
 # 14 flag ops, V sets cross_flag, C waits.
-from flagdsl.builtins import *
+from v2.runtime.builtins import *
 
 with SCOPE("V"):
     SET_FLAG("mte2", "v", 0)

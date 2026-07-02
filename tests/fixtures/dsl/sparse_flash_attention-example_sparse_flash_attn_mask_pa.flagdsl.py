@@ -1,6 +1,6 @@
 # flagDSL rewrite of sparse_flash_attention/example_sparse_flash_attn_mask_pa.py
 # Same 10 cross_flag pattern as mask.py.
-from flagdsl.builtins import *
+from v2.runtime.builtins import *
 
 seq_len = 64
 REPLICATE_H = 1
