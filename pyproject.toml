@@ -1,17 +1,13 @@
 [project]
-name = "flagdsl"
-version = "0.1.0"
-description = "Static flag-sync checker for Ascend NPU tilelang kernels (agent-imported Python library)"
+name = "flagdsl-v2"
+version = "2.0.0"
+description = "Static flag-sync checker for Ascend NPU tilelang kernels (agent-facing v2 skill)"
 requires-python = ">=3.10"
 dependencies = []
-# No [project.scripts] entry — there is no CLI. Agents import flagdsl directly.
 
 [project.optional-dependencies]
-dev = ["pytest>=7.0", "pytest-cov"]
+dev = ["pytest>=7.0"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["v2/tests"]
 pythonpath = ["."]
-
-[tool.setuptools.packages.find]
-include = ["flagdsl*", "engine*"]
