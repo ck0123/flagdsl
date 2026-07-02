@@ -1,10 +1,32 @@
 # flagdsl
 
-Static checker for Ascend NPU tilelang kernel flag/sync bugs.
+**Static flag/sync checker for Ascend NPU kernel code, designed for agent use.**
+
+flagdsl is a tool for AI coding agents (opencode / claude-code / codex / etc.)
+to validate that the flag/sync logic in Ascend NPU kernels they author is
+internally consistent. It is **not** an on-device runtime — it does not execute
+the kernel on NPU hardware, does not require tilelang/torch/CANN installed, and
+produces no runnable binary. It is purely a static analysis tool that catches
+the most common agent mistakes (flag triple mismatches, cross-scope lockups,
+address overlaps, etc.) **before** the agent's output is compiled or flashed.
+
+## Scope
+
+**Currently supports**: `tilelang-ascend` kernels (T.set_flag / T.wait_flag /
+T.set_cross_flag / T.wait_cross_flag / T.barrier_all / T.annotate_address).
+
+**Does not support** (planned for future versions):
+- `triton-ascend` gluon mbarrier (different sync primitive — see Phase 3.1)
+- On-device execution / numerical correctness verification
+- Multi-file kernel projects
+
+If you're an agent writing tilelang-ascend code with explicit flag management,
+this tool is for you. If you want to actually run the kernel, use tilelang
+directly.
 
 ## Status
 
-**v0.1.0** — 173/173 UT pass, 28/28 real tilelang-ascend examples zero false positives (including 179-flag `xattention.py`).
+**v0.1.0** — 176/176 UT pass, 28/28 real tilelang-ascend examples zero false positives (including 179-flag `xattention.py`).
 
 ## Quick Start
 
