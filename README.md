@@ -62,32 +62,107 @@ For agent-loop integration, see `SKILL.md`. For rule reference, see `RULES.md`.
 
 R5/R6/R7 are reserved slots (superseded by iter_ctx-aware R1/R2).
 
-## Architecture
+## End-to-End Workflow
+
+How an agent uses flagdsl inside a coding loop:
 
 ```
-agent writes kernel.py
-       │
-       ▼
-[1] Skeleton generator (scripts/dsl_skeleton.py) → kernel.flagdsl.py
-       │   OR agent manually authors DSL per SKILL.md
-       ▼
-[2] Verifier (flagdsl/verifier.py)
-       │   ast.unparse signature matching with expression normalization
-       │   (handles commutative ops: pid+2 ≡ 2+pid)
-       ▼
-[3] Runner (flagdsl/runner.py)
-       │   exec + sys.settrace → events with (kind, args, scope, iter_ctx, line)
-       ▼
-[4] Rules (flagdsl/rules/*.py) — 13 rules across 4 layers
-       │
-       ▼
-[5] CheckResult → agent interprets
+                ┌─────────────────────────────────────────────┐
+                │  Code Agent (opencode / claude-code / ...)  │
+                │                                             │
+                │  1. Task: "write flash_attn for tilelang"   │
+                │  2. Read SKILL.md → knows the rewrite rules │
+                │  3. Write kernel.py (with T.set_flag etc.)  │
+                │  4. Author kernel.flagdsl.py per SKILL.md:  │
+                │     - T.set_flag  → SET_FLAG                │
+                │     - T.copy/gemm → pass                    │
+                │     - T.alloc_*  → delete                   │
+                │     - pid = i % 2  → keep (scalar assign)   │
+                │  5. Call:                                    │
+                │     from flagdsl import check               │
+                │     result = check("kernel.py",             │
+                │                  "kernel.flagdsl.py")       │
+                └──────────────────┬──────────────────────────┘
+                                   │
+                                   ▼
+                  ┌────────────────────────────────┐
+                  │  flagdsl.check()               │
+                  │  (pure Python, no NPU env)     │
+                  └────────────────┬───────────────┘
+                                   │
+            ┌──────────────────────┼──────────────────────┐
+            ▼                      ▼                      ▼
+   [Verifier]              [Runner]                [Rules × 13]
+   AST 1:1 mapping:        exec + settrace:       R1/R2/R3/...
+   orig vs DSL             events with            check events
+   signature bag match     (kind, args,           + buffers
+   + expression norm       scope, iter_ctx,       + address_map
+   (pid+2 ≡ 2+pid)         line)
+            │                      │                      │
+            └──────────────────────┼──────────────────────┘
+                                   ▼
+                          ┌──────────────────┐
+                          │  CheckResult     │
+                          │  ├─ is_clean()   │
+                          │  ├─ errors[]     │
+                          │  ├─ warnings[]   │
+                          │  └─ to_dict()    │
+                          └──────────────────┘
+                                   │
+                ┌──────────────────┼──────────────────┐
+                ▼                  ▼                  ▼
+         is_clean=True      errors>0           verifier_failures
+                │                  │                  │
+                ▼                  ▼                  ▼
+         agent 提交/测试    agent 修 kernel      agent 重写 DSL
+                          (修三元组/地址/       (修结构错：漏改/
+                           循环顺序)             多写/残留 T.xxx)
 ```
 
-Key design: **iter_ctx** tracks loop iteration in every event. This enables:
-- Ping-pong pattern analysis (`pid = i % 2`)
-- Cross-iter prefetch (`set` in iter N, `wait` in iter N+1)
-- Outer-set broadcast (`set` once outside loop, `wait` each iter)
+### Layered Checks (defense in depth)
+
+| Layer | What | Catches | Time |
+|-------|------|---------|------|
+| **Verifier** | AST signature bag matching | DSL dropped/altered/invented flag ops; residual `T.xxx` | < 10ms |
+| **Syntax** | `try: ast.parse()` | Python syntax errors in DSL | < 5ms |
+| **Rules** | 13 rules across 4 layers | R1 set/wait pairing, R2 cross_flag scope, R8 address overlap, ... | < 50ms |
+| **Allowlist** | YAML exception matching | Known-legal patterns (downgrade ERROR → INFO) | < 1ms |
+
+Verifier is the first line of defense — if agent's DSL is structurally wrong,
+rules never fire (no noise from misreads).
+
+### Key Design Decision: iter_ctx
+
+Every recorded event carries a 5-tuple: `(kind, args, scope, iter_ctx, line)`.
+The `iter_ctx` is a snapshot of all loop variable values when the event fired.
+This enables R1 to support **5 ping-pong pairing patterns** without false positives:
+
+```
+Pattern 1: Same-iter pairing          SET(eid=N, iter=K) → WAIT(eid=N, iter=K)
+Pattern 2: Outer-set broadcast         SET(eid=N, iter=()) → WAIT(eid=N, iter=K)
+Pattern 3: Cross-iter prefetch         SET(eid=N, iter=K) → WAIT(eid=N, iter=K+1)
+Pattern 4: Inner-set / outer-wait      SET(eid=N, iter=K) → WAIT(eid=N, iter=())
+Pattern 5: Cross-iter overwrite        new SET supersedes unconsumed earlier SET
+```
+
+This is what allows the tool to handle real kernels like `expert_chunk_gated_delta_rule.py`
+(pid = i%2 double-buffer) and `xattention.py` (179 flag ops, symbolic eventIds)
+without false positives.
+
+## Internal Architecture
+
+```
+flagdsl/              ← agent imports this
+├── api.py            ★ check() entry point + CheckResult
+├── builtins.py       SCOPE/SET_FLAG/... + iter_stack tracking
+├── runner.py         exec + sys.settrace
+├── verifier.py       ast.unparse signature matching + expression norm
+├── address_reader.py extract alloc/annotate from orig (for R8/R10)
+├── allowlist.py      YAML exception mechanism
+├── ir.py             Event/Violation/Severity dataclasses
+└── rules/            13 rules across 4 layers
+engine/checker.py     internal orchestration
+```
 
 ## Tools
 
