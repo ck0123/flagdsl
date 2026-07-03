@@ -16,7 +16,7 @@
 1. **事件流扁平化**：`_S.events` 是按代码文本顺序排的扁平 list，C scope 全跑完再跑 V scope。但真实硬件 C 和 V 是并发的，事件流顺序 ≠ 硬件执行顺序。
 2. **iter_ctx 是快照不是状态**：每次 `_record()` 时 push 当前循环变量到 `iter_ctx`，但 cross_flag 的 eid 是**跨 iter 流动的硬件信号**——set 在 iter=0，wait 可能要等 iter=2 才消费。v0.1.0 把它们当成两条独立事件，靠 R2 数 set/wait count 配对，丢失了 eid 状态机的演化。
 3. **R6 no-op**：跨 scope 时序检查在 v0.1.0 直接放弃，理由是"DSL 事件流顺序无法反映异步"。但真实硬件就是异步的，flagdsl 不建模异步就抓不到 pipeline bug。
-4. **placeholder 代入 + R16 数值配对也救不了**：即使代入 K=512 → n=4 真跑 4 轮，按 `(flag, iter_ctx)` 配对仍然错——pipeline 中 eid 会被复用，iter=2 的 `wait_cross_flag(0)` 不能配 iter=0 的 `set_cross_flag(0)`（那个早被 iter=0 的 wait 消费了），要配 iter=2 的 set。
+4. **placeholder 代入 + 数值 iter 配对也救不了**：即使代入 K=512 → n=4 真跑 4 轮，按 `(flag, iter_ctx)` 配对仍然错。pipeline 中 eid 会被复用，合法性取决于同一 `(core, src, dst, eid)` 状态机是否按 set→wait 演化，而不是 iter_ctx 数值是否递增。
 
 ### 必须建模的东西
 
@@ -271,7 +271,7 @@ class TraceEvent:
 | R12 | original instructions | intra `set_flag` / `wait_flag` 按 `(src,dst,eid)` 计数必须匹配 |
 | R14 | original instructions | 显式 C/V scope 下 intra flag 的 src/dst pipe 必须属于当前 scope |
 | R15 | original instructions | `set_cross_flag(pipe, ...)` 的 issuing pipe 必须属于当前 C/V scope |
-| R16 | trace | flag 状态机 set->wait、覆盖、空 wait、iter_ctx 关系、完整结束后的 tail pending |
+| R16 | trace | flag 状态机 set->wait、覆盖、空 wait、完整结束后的 tail pending |
 | DEADLOCK | simulator | watchdog 发现无进展，报等待 actor 和源码行 |
 
 R14/R15 检查的是 scope 对 pipe 的拥有关系；`SET_CROSS_FLAG("V", ...)`

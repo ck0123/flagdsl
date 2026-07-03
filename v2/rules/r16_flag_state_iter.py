@@ -5,7 +5,6 @@ hardware flags are state machines that can span loop iterations. R16 checks the
 resulting trace state:
 - set while the same flag is still pending is an overwrite
 - wait while no compatible set is pending is an empty wait
-- paired set/wait iter_ctx must flow forward in nested loop execution order
 - pending flags at the end are reported only when the simulation completed
 """
 from dataclasses import dataclass, field
@@ -36,34 +35,8 @@ def _core_identity(unit: str) -> tuple[str, int]:
     return "CUBE", 0
 
 
-def _is_prefix(a: tuple, b: tuple) -> bool:
-    return len(a) <= len(b) and b[:len(a)] == a
-
-
-def _is_lexically_forward(a: tuple, b: tuple) -> bool:
-    """True when b is reached after a in nested loop iteration order."""
-    for left, right in zip(a, b):
-        if left == right:
-            continue
-        return left < right
-    return False
-
-
-def _iter_relation_ok(set_ctx: tuple, wait_ctx: tuple) -> bool:
-    if set_ctx == wait_ctx:
-        return True
-    if _is_prefix(set_ctx, wait_ctx) or _is_prefix(wait_ctx, set_ctx):
-        return True
-    return _is_lexically_forward(set_ctx, wait_ctx)
-
-
-def _iter_message(set_ctx: tuple, wait_ctx: tuple) -> str:
-    return (f"iter_ctx mismatch: set at iter={set_ctx}, "
-            f"wait at iter={wait_ctx}")
-
-
 class R16_FlagStateIter:
-    """Check per-flag state evolution and conservative iter_ctx pairing."""
+    """Check per-flag state evolution; iter_ctx is diagnostic only."""
     id = "R16"
 
     def check(self, trace=None, sim=None, arch=None, instructions=None,
@@ -109,14 +82,6 @@ class R16_FlagStateIter:
                             f"{ev.unit} has no pending set at iter={ev.iter_ctx}"),
                         suggestion="add the matching set before this wait or fix the eid/iter schedule"))
                     continue
-                if not _iter_relation_ok(pending.iter_ctx, ev.iter_ctx):
-                    vs.append(Violation(
-                        rule_id=self.id, severity="ERROR", line=ev.line,
-                        message=(
-                            f"intra flag({src}->{dst}, eid={eid}) "
-                            f"{_iter_message(pending.iter_ctx, ev.iter_ctx)} "
-                            f"(set L{pending.line}, wait L{ev.line})"),
-                        suggestion="align set/wait iter_ctx or use a ping-pong eid for cross-iter flow"))
                 intra_pending.pop(key, None)
 
             elif ev.kind == "set_cross_flag":
@@ -174,14 +139,6 @@ class R16_FlagStateIter:
                                 f"for C set L{pending.line} before a new C set"),
                             suggestion="remove the duplicate wait or add a new C set"))
                         continue
-                    if not _iter_relation_ok(pending.iter_ctx, ev.iter_ctx):
-                        vs.append(Violation(
-                            rule_id=self.id, severity="ERROR", line=ev.line,
-                            message=(
-                                f"cross_flag(eid={eid}) C->V "
-                                f"{_iter_message(pending.iter_ctx, ev.iter_ctx)} "
-                                f"(set L{pending.line}, wait L{ev.line})"),
-                            suggestion="align cross_flag set/wait loop placement"))
                     pending.remaining_vec_idxs.remove(core_idx)
                     if not pending.remaining_vec_idxs:
                         c2v_pending.pop(key, None)
@@ -199,15 +156,6 @@ class R16_FlagStateIter:
                                 f"from VEC{missing} at iter={ev.iter_ctx}"),
                             suggestion="ensure every VectorCore sets before CubeCore waits"))
                         continue
-                    for idx, pending in sorted(per_vec.items()):
-                        if not _iter_relation_ok(pending.iter_ctx, ev.iter_ctx):
-                            vs.append(Violation(
-                                rule_id=self.id, severity="ERROR", line=ev.line,
-                                message=(
-                                    f"cross_flag(eid={eid}) VEC{idx}->C "
-                                    f"{_iter_message(pending.iter_ctx, ev.iter_ctx)} "
-                                    f"(set L{pending.line}, wait L{ev.line})"),
-                                suggestion="align cross_flag set/wait loop placement"))
                     v2c_pending.pop(key, None)
 
         if sim is not None and all(a.done.is_set() for a in sim.actors):

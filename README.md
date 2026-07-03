@@ -120,7 +120,7 @@ v2/
 | R12 | ERROR | intra `set_flag` / `wait_flag` count mismatch per `(src, dst, eid)` |
 | R14 | ERROR | explicit C/V scope using pipe units owned by the other core type |
 | R15 | ERROR | `set_cross_flag(pipe, ...)` issued from a pipe not owned by the current scope |
-| R16 | ERROR | flag state overwrite, empty wait, iter relation mismatch, or tail pending state |
+| R16 | ERROR | flag state overwrite, empty wait, or tail pending state |
 | DEADLOCK | ERROR | simulator no-progress deadlock with actor/source-line diagnosis |
 
 ## References
@@ -128,7 +128,7 @@ v2/
 - **End-to-end workflow + ST watchdog**: `docs/v2/WORKFLOW.md` — agent + opencode + glm-5.2 + v2 data flow, two-layer ST, fixture layout, empirical results
 - Current handoff state: `docs/v2/CURRENT-STATE.md`
 - v2 design notes: `v2/DESIGN.md`
-- Hardware dataflow notes: `docs/refs/ascend-dataflow.md`
+- Hardware dataflow notes: embedded in `.opencode/skills/flagdsl/SKILL.md`
 - Agent-facing skill: `.opencode/skills/flagdsl/SKILL.md`
 
 ## Limitations

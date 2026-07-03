@@ -14,7 +14,7 @@
 - `runner` 的 filter 已按 C/V scope 分发；显式 `SCOPE("V")` 会复制到 2 个 VectorCore；legacy `scope="K"` 会根据 pipe 推断 C/V，但只执行一次（Vector legacy 默认 VEC0），保持旧 fixture trace 基线。
 - 新增 `v2/tests/test_core_based_runner.py` 覆盖显式 V intra、C→V cross broadcast、K-scope legacy。
 - 拓扑字段已改为 `vector_cores_per_aicore` / `cube_cores_per_aicore`，表达 AICore 内部 core 拓扑。
-- 新增并注册 `R16_FlagStateIter`：检查 flag 状态机 set→wait、重复 set 覆盖、空 wait、保守 iter_ctx 关系；tail pending 只在 simulation 完整结束时检查。
+- 新增并注册 `R16_FlagStateIter`：检查 flag 状态机 set→wait、重复 set 覆盖、空 wait；tail pending 只在 simulation 完整结束时检查。
 - 对照 `tilelang-ascend` 原始 a2a3 kernel 后确认：原 kernel 的 set/wait 顺序是合理的，v2 此前 false positive 的根因是 simulator 把 set 派给 src pipe actor、wait 派给 dst pipe actor 后，丢了同一个 CubeCore/VectorCore 内的源码 issue 顺序。
 - `Simulator` 新增 `IssueOrderGate`：只约束同一 `(aicore_id, core_type, core_idx)` 内 flag/cross_flag 的源码 issue order；C/V core 之间仍保持并发。
 - 新增并注册 `R14_IntraFlagScopeLegality` / `R15_CrossFlagPipeLegality`：检查显式 C/V scope 下 intra flag 和 cross set 的 pipe 是否属于当前 scope。legacy `scope="K"` 仍交给 runner 推断。
@@ -129,7 +129,7 @@ asc-devkit 的 `impl/basic_api/kernel_event.h` 定义 `HardEvent` 枚举，是 `
 
 ### 2.7 数据流表（A2/A3 vs A5）
 
-详见 `docs/refs/ascend-dataflow.md`。关键差异：
+硬件数据流参考已内嵌在 `.opencode/skills/flagdsl/SKILL.md` 的 Ascend Dataflow Reference 章节。关键差异：
 - A2/A3：L1↔UB 无直连，L0C→UB 无 FixPipe 直达
 - A5：L1→UB 走 MTE1，L0C→UB 走 FixPipe，UB→L1 走 MTE3
 
@@ -171,7 +171,7 @@ asc-devkit 的 `impl/basic_api/kernel_event.h` 定义 `HardEvent` 枚举，是 `
 
 ### 2.6 数据流表（A2/A3 vs A5）
 
-详见 `docs/refs/ascend-dataflow.md`。关键差异：
+硬件数据流参考已内嵌在 `.opencode/skills/flagdsl/SKILL.md` 的 Ascend Dataflow Reference 章节。关键差异：
 - A2/A3：L1↔UB 无直连，L0C→UB 无 FixPipe 直达
 - A5：L1→UB 走 MTE1，L0C→UB 走 FixPipe，UB→L1 走 MTE3
 
@@ -199,7 +199,7 @@ v2/
 │   ├── r2_cross_flag_pair.py  # R2：cross_flag set/wait count 检查
 │   ├── r12_intra_flag_pair.py # R12：intra flag set/wait count 检查
 │   ├── r14_scope_pipe_legality.py # R14/R15：scope/pipe 合法性检查
-│   └── r16_flag_state_iter.py # R16：flag 状态机 + iter 检查
+│   └── r16_flag_state_iter.py # R16：flag 状态机检查
 └── tests/
     ├── test_smoke.py
     ├── test_core_based_runner.py
@@ -420,9 +420,9 @@ v0.1.0 有 `scripts/dsl_skeleton.py` 从原 tilelang 文件生成 DSL 草稿。v
 - 当前 0 个 fixture 触发 R12（没有 intra flag count 不匹配的真 bug）——但 Core-based 重构后多 VEC intra flag 可能暴露
 - 工作量：~60 行
 
-#### Phase B: R16 iter/state 检查（已完成 ✅）
+#### Phase B: R16 state 检查（已完成 ✅）
 - 实现了 `v2/rules/r16_flag_state_iter.py`
-- 检查 intra flag 和 cross_flag 的状态演化：set 覆盖、wait 空读、保守 iter_ctx 关系
+- 检查 intra flag 和 cross_flag 的状态演化：set 覆盖、wait 空读
 - tail pending 只在 simulator 完整结束时检查，避免 deadlock partial trace 误报
 - 新增 `v2/tests/test_r16_flag_state_iter.py`
 
@@ -460,7 +460,7 @@ v0.1.0 有 `scripts/dsl_skeleton.py` 从原 tilelang 文件生成 DSL 草稿。v
 - fixture：`/Users/qiaolina/Code/oh-my-knowledge/code/flagdsl/tests/fixtures/dsl/`（29 个 .flagdsl.py）
 - 原始 tilelang-ascend：`/Users/qiaolina/Code/oh-my-knowledge/code/tilelang-ascend/examples/`
 - asc-devkit 硬件文档：`/Users/qiaolina/Code/oh-my-knowledge/code/asc-devkit/`
-- 硬件数据流参考：`/Users/qiaolina/Code/oh-my-knowledge/code/flagdsl/docs/refs/ascend-dataflow.md`
+- 硬件数据流参考：已内嵌在 `/Users/qiaolina/Code/oh-my-knowledge/code/flagdsl/.opencode/skills/flagdsl/SKILL.md`
 - agent skill：`/Users/qiaolina/Code/oh-my-knowledge/code/flagdsl/.opencode/skills/flagdsl/SKILL.md`
 
 ## 10. 跑测试的命令

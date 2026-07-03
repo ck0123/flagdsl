@@ -13,7 +13,7 @@
 | R12 | ERROR | intra `set_flag` / `wait_flag` 按 `(src,dst,eid)` 计数不匹配 |
 | R14 | ERROR | 显式 C/V scope 下 intra flag 使用了另一个 core type 独占的 pipe |
 | R15 | ERROR | `set_cross_flag(pipe, ...)` 的 issuing pipe 不属于当前显式 C/V scope |
-| R16 | ERROR | flag 状态机出现覆盖、空 wait、iter_ctx 不匹配或完整模拟后的 pending 残留 |
+| R16 | ERROR | flag 状态机出现覆盖、空 wait 或完整模拟后的 pending 残留 |
 | DEADLOCK | ERROR | simulator 在 stall limit 内无进展，附带等待 actor 和源码行诊断 |
 
 实现位置：
