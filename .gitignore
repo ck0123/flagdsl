@@ -8,3 +8,4 @@ build/
 dist/
 .venv/
 .codebase-memory/
+.DS_Store
