@@ -5,7 +5,7 @@ hardware flags are state machines that can span loop iterations. R16 checks the
 resulting trace state:
 - set while the same flag is still pending is an overwrite
 - wait while no compatible set is pending is an empty wait
-- paired set/wait iter_ctx must follow conservative pipeline patterns
+- paired set/wait iter_ctx must flow forward in nested loop execution order
 - pending flags at the end are reported only when the simulation completed
 """
 from dataclasses import dataclass, field
@@ -40,14 +40,21 @@ def _is_prefix(a: tuple, b: tuple) -> bool:
     return len(a) <= len(b) and b[:len(a)] == a
 
 
+def _is_lexically_forward(a: tuple, b: tuple) -> bool:
+    """True when b is reached after a in nested loop iteration order."""
+    for left, right in zip(a, b):
+        if left == right:
+            continue
+        return left < right
+    return False
+
+
 def _iter_relation_ok(set_ctx: tuple, wait_ctx: tuple) -> bool:
     if set_ctx == wait_ctx:
         return True
     if _is_prefix(set_ctx, wait_ctx) or _is_prefix(wait_ctx, set_ctx):
         return True
-    if len(set_ctx) == len(wait_ctx) and set_ctx[:-1] == wait_ctx[:-1]:
-        return wait_ctx[-1] == set_ctx[-1] + 1
-    return False
+    return _is_lexically_forward(set_ctx, wait_ctx)
 
 
 def _iter_message(set_ctx: tuple, wait_ctx: tuple) -> str:

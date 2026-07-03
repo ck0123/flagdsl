@@ -54,6 +54,28 @@ def test_r16_allows_same_iter_prefix_and_next_iter():
     assert vs == []
 
 
+def test_r16_allows_nested_loop_carry_to_next_sibling_iter():
+    trace = [
+        _ev(1, "CUBE.MTE1", "set_flag", ("MTE1", "MTE2", 0), (0, 0, 3), 10),
+        _ev(2, "CUBE.MTE2", "wait_flag", ("MTE1", "MTE2", 0), (0, 1), 11),
+    ]
+
+    vs = R16_FlagStateIter().check(trace=trace, arch=load_arch("a2a3"))
+
+    assert vs == []
+
+
+def test_r16_allows_nested_loop_carry_to_next_outer_iter():
+    trace = [
+        _ev(1, "CUBE.MTE1", "set_flag", ("MTE1", "MTE2", 0), (0, 4, 3), 10),
+        _ev(2, "CUBE.MTE2", "wait_flag", ("MTE1", "MTE2", 0), (1,), 11),
+    ]
+
+    vs = R16_FlagStateIter().check(trace=trace, arch=load_arch("a2a3"))
+
+    assert vs == []
+
+
 def test_r16_catches_cross_broadcast_overwrite():
     trace = [
         _ev(1, "CUBE.CUBE", "set_cross_flag", (None, 0, 2), (0,), 10),
