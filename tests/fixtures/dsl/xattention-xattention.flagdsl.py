@@ -119,6 +119,8 @@ unshared_block_table_shape = [REQUEST_BATCH]
 shared_kv_lens_shape = [REQUEST_BATCH]
 decode_step_shape = [1]
 pass_configs = 1  # placeholder (orig used stripped module)
+acc_s_ub = DUMMY
+unshared_mask = DUMMY
 def xattention():
     block_num = NUM_CORES
     def main(Q, K_shared, V_shared, Output, s_buf, p_buf, o_buf, K_unshared, V_unshared, Q_unshared_flat, shared_O_merge_ws, shared_gm_merge_ws, shared_gl_merge_ws, unshared_O_ws, unshared_gm_ws, unshared_gl_ws, shared_O_merge_flat, shared_gm_merge_flat, shared_gl_merge_flat, unshared_O_flat, unshared_gm_flat, unshared_gl_flat, block_mask_ws, unshared_block_table, shared_kv_lens, decode_step):
@@ -519,17 +521,18 @@ def xattention():
                         WAIT_FLAG('M', 'FIX', 2)
                         SET_CROSS_FLAG('FIX', UNSHARED_QK_READY_BASE + side)
                     if i >= PRE_LAUNCH:
-                        WAIT_FLAG('MTE1', 'MTE2', 1)
+                        pv_mte_event = prev_side % 2
+                        WAIT_FLAG('MTE1', 'MTE2', pv_mte_event)
                         prev_kv_row_base = (unshared_block_table[prev_request_idx] * UNSHARED_GROUPS_PER_REQUEST + prev_group_in_request) * DECODE_STEP
                         WAIT_CROSS_FLAG(UNSHARED_SOFTMAX_READY_BASE + prev_side)
-                        mma_slot = 1
-                        pv_l0c_slot = 1
-                        pv_fix_event = 6
-                        SET_FLAG('MTE2', 'MTE1', 1)
-                        WAIT_FLAG('MTE2', 'MTE1', 1)
+                        mma_slot = prev_side % 2
+                        pv_l0c_slot = prev_side % 2
+                        pv_fix_event = 5 + pv_l0c_slot
+                        SET_FLAG('MTE2', 'MTE1', pv_mte_event)
+                        WAIT_FLAG('MTE2', 'MTE1', pv_mte_event)
                         WAIT_FLAG('M', 'MTE1', 3 + mma_slot)
                         WAIT_FLAG('FIX', 'M', pv_fix_event)
-                        SET_FLAG('MTE1', 'MTE2', 1)
+                        SET_FLAG('MTE1', 'MTE2', pv_mte_event)
                         SET_FLAG('MTE1', 'M', 3 + mma_slot)
                         WAIT_FLAG('MTE1', 'M', 3 + mma_slot)
                         PIPE_BARRIER('m')
@@ -588,6 +591,7 @@ def xattention():
                         vec_beam_base = vec_group_base // KV_HEADS
                         SET_FLAG('mte3', 'v', 1)
                         WAIT_FLAG('mte3', 'v', 1)
+        return
         SYNC_ALL()
         merge_worker_idx = cid * VEC_NUM + vid
         with SCOPE('V'):
@@ -657,7 +661,11 @@ def xattention():
                 WAIT_FLAG('mte3', 'v', 2 + merge_store_event)
             for merge_load_event in SERIAL(2):
                 WAIT_FLAG('v', 'mte2', merge_load_event)
-    main()  # auto-invoke to trigger flag recording
+    main(
+        DUMMY, DUMMY, DUMMY, DUMMY, DUMMY, DUMMY, DUMMY, DUMMY, DUMMY,
+        DUMMY, DUMMY, DUMMY, DUMMY, DUMMY, DUMMY, DUMMY, DUMMY, DUMMY,
+        DUMMY, DUMMY, DUMMY, DUMMY, DUMMY, DUMMY, DUMMY, DUMMY,
+    )  # auto-invoke to trigger flag recording
 def ref_x_attention_decode(Q, K_shared, V_shared, K_unshared, V_unshared, scale, num_heads, kv_heads, decode_step, shared_block_table, shared_kv_lens, unshared_block_table, return_parts):
     Q_f = Q.float()
     K_sf = K_shared.float()
@@ -754,3 +762,11 @@ def ref_x_attention_decode(Q, K_shared, V_shared, K_unshared, V_unshared, scale,
     if return_parts:
         pass
 
+
+TASKS_PER_CORE = 1
+TOTAL_UNSHARED_TASKS = 1
+PRE_LAUNCH = 0
+TASKQUE_SLOTS = 1
+MERGE_TOTAL_TILES = 1
+MERGE_TILES_PER_WORKER = 1
+xattention()

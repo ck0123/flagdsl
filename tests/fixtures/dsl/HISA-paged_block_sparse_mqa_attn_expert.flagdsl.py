@@ -39,6 +39,7 @@ def paged_block_sparse_mqa_attn_return_logits(batch, seq_len, num_phys_blocks, k
     FLAG_BLK3 = 3
     def kernel(IndexQ, KvCache, TopKBlockIndex, Logits, Weights, ContextLens, BlockTables, ws_buf):
         cid, vid = 0, 0
+        bx, by = 0, 0
         token = bx // topk_groups
         n_outer = bx - token * topk_groups
         n_i_base = n_outer * 4
@@ -124,6 +125,7 @@ def paged_block_sparse_mqa_attn_return_logits(batch, seq_len, num_phys_blocks, k
                 early_n_i = n_i_base + by
                 early_ws_slot = by
                 WAIT_CROSS_FLAG(early_flag, 'MTE2')
+                WAIT_CROSS_FLAG(FLAG_BLK1, 'MTE2')
                 WAIT_FLAG('V', 'MTE2', SIG_S_E)
                 SET_FLAG('MTE2', 'V', SIG_S_E)
                 WAIT_FLAG('MTE2', 'V', SIG_S_E)
@@ -140,6 +142,7 @@ def paged_block_sparse_mqa_attn_return_logits(batch, seq_len, num_phys_blocks, k
                 late_n_i = n_i_base + 2 + by
                 late_ws_slot = 2 + by
                 WAIT_CROSS_FLAG(late_flag, 'MTE2')
+                WAIT_CROSS_FLAG(FLAG_BLK3, 'MTE2')
                 WAIT_FLAG('V', 'MTE2', SIG_S_L)
                 SET_FLAG('MTE2', 'V', SIG_S_L)
                 SET_FLAG('V', 'MTE3', SIG_LOGITS_E)
@@ -163,7 +166,7 @@ def paged_block_sparse_mqa_attn_return_logits(batch, seq_len, num_phys_blocks, k
             WAIT_FLAG('V', 'MTE2', SIG_W_UB)
             WAIT_FLAG('MTE3', 'V', SIG_LOGITS_E)
             WAIT_FLAG('MTE3', 'V', SIG_LOGITS_L)
-    kernel()  # auto-invoke to trigger flag recording
+    kernel(DUMMY, DUMMY, DUMMY, DUMMY, DUMMY, DUMMY, DUMMY, DUMMY)  # auto-invoke to trigger flag recording
 def ref_paged_block_sparse_mqa_attn(q, kv_cache, topk_block_indices, kv_block_size, weights, context_lens, block_tables):
     (batch, seq_len, heads, index_dim) = q.shape
     topk = topk_block_indices.shape[2]
@@ -210,3 +213,5 @@ def test_paged_block_sparse_mqa_attn(batch, seq_len, num_phys_blocks, heads, ind
     pass  # stripped: print(f'Test passed! batch={batch}, seq_len={seq_len}, heads
     pass  # stripped: print(f'  grid: [{batch}, {topk_groups}]  Q: {q.shape}  Logi
 
+
+paged_block_sparse_mqa_attn_return_logits(1, 1, 1, 1, 4, 1, 1, 1, 1, 1)

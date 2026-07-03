@@ -147,7 +147,7 @@ def sparse_attention_fwd(q_heads, dim, rope_dim, topk, kv_heads, scale, is_causa
                     PIPE_BARRIER('v')
                     SET_FLAG('v', 'mte3', 9)
                     WAIT_FLAG('v', 'mte3', 9)
-    main_pipelined()  # auto-invoke to trigger flag recording
+    main_pipelined(DUMMY, DUMMY, DUMMY, DUMMY, DUMMY, DUMMY, DUMMY, DUMMY, DUMMY, DUMMY, DUMMY, DUMMY)  # auto-invoke to trigger flag recording
 core_num = 24
 block_num = 20
 block_size = 128
@@ -171,3 +171,9 @@ def sparse_attn_tilelang(query, key, value, sparse_indices, scale_value, sparse_
     output = output.squeeze(0)
     pass  # stripped: print(type(output))
 
+
+batch = 1
+seq_len = 1
+block_num = 1
+block_size = 1
+sparse_attention_fwd(2, 2, 0, 1, 1, None, True, 1, 2, 'float16', block_size, 1)

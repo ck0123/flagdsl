@@ -37,7 +37,8 @@ def flash_attention_fwd(batch, seq_len, heads_q, heads_kv, dim, num_stages, cros
     def task_range(cid_val):
         start = cid_val * q_tasks + IF_THEN_ELSE(cid_val < r_tasks, cid_val, r_tasks)
         count = q_tasks + IF_THEN_ELSE(cid_val < r_tasks, 1, 0)
-    def main(Q, K, V, Output, workspace_1, workspace_2, workspace_3):
+        return start, count
+    def main():
         cid, vid = 0, 0
         half_M = block_M // 2
         (my_start, my_count) = task_range(cid)
@@ -112,6 +113,8 @@ def flash_attention_fwd(batch, seq_len, heads_q, heads_kv, dim, num_stages, cros
             WAIT_FLAG('M', 'MTE1', SIG_L0AB + 1)
             WAIT_FLAG('FIX', 'M', SIG_L0C)
             WAIT_FLAG('FIX', 'M', SIG_L0C + 1)
+            WAIT_CROSS_FLAG(SEM_WS1_V2C)
+            WAIT_CROSS_FLAG(SEM_WS3_V2C)
         with SCOPE('V'):
             SET_CROSS_FLAG('MTE2', SEM_WS1_V2C)
             SET_CROSS_FLAG('MTE2', SEM_WS3_V2C)
@@ -170,5 +173,8 @@ def flash_attention_fwd(batch, seq_len, heads_q, heads_kv, dim, num_stages, cros
                 BARRIER_ALL()
             WAIT_FLAG('V', 'MTE2', SIG_IO_UB)
             WAIT_FLAG('MTE3', 'V', SIG_S_HALF)
+            WAIT_CROSS_FLAG(SEM_WS2_C2V)
     main()  # auto-invoke to trigger flag recording
 
+
+flash_attention_fwd(1, 128, 16, 1, 128, 14, 2)

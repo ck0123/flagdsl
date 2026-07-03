@@ -26,6 +26,7 @@ def block_sparse_mqa_attn_return_logits(seq_len, seq_len_kv, kv_block_size, topk
     CROSS_FLAG_C2V_1 = 1
     def kernel(IndexQ, IndexK, TopKBlockIndex, Logits, Weights, CuSeqLenKS, CuSeqLenKE, workspace_1):
         cid, vid = 0, 0
+        bx, by = 0, 0
         with SCOPE('C'):
             SET_FLAG('MTE1', 'MTE2', SIG_Q_L1)
             SET_FLAG('MTE1', 'MTE2', SIG_K_L1_0)
@@ -213,7 +214,7 @@ def block_sparse_mqa_attn_return_logits(seq_len, seq_len_kv, kv_block_size, topk
             WAIT_FLAG('V', 'MTE2', SIG_S_UB)
             WAIT_FLAG('V', 'MTE2', SIG_W_UB)
             WAIT_FLAG('MTE3', 'V', SIG_LOGITS)
-    kernel()  # auto-invoke to trigger flag recording
+    kernel(DUMMY, DUMMY, DUMMY, DUMMY, DUMMY, DUMMY, DUMMY, DUMMY)  # auto-invoke to trigger flag recording
 def ref_block_sparse_mqa_attn(q, k, topk_block_indices, kv_block_size, weights, cu_seqlen_ks, cu_seqlen_ke):
     (seq_len, heads, index_dim) = q.shape
     seq_len_kv = k.shape[0]
@@ -250,3 +251,5 @@ def test_block_sparse_mqa_attn(seq_len, seq_len_kv, heads, index_dim, kv_block_s
     pass  # stripped: print(f'  Logits shape: {logits.shape}')
     pass  # stripped: print(f'  kv_block_size: {kv_block_size}')
 
+
+block_sparse_mqa_attn_return_logits(8, 8, 2, 4, 1, 1, 1, 1, 1, 1)

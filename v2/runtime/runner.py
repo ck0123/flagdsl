@@ -17,6 +17,68 @@ from ..model.arch_config import load_arch, ArchConfig, ActorSpec
 from ..runtime.simulator import Simulator
 
 
+FLAG_KINDS = frozenset({
+    "set_flag",
+    "wait_flag",
+    "set_cross_flag",
+    "wait_cross_flag",
+})
+
+DSL_FLAG_TOKENS = (
+    "SET_FLAG(",
+    "WAIT_FLAG(",
+    "SET_CROSS_FLAG(",
+    "WAIT_CROSS_FLAG(",
+)
+
+
+def dsl_mentions_flag_calls(path: str) -> bool:
+    """Return True when the DSL text contains explicit flag calls."""
+    src = Path(path).read_text()
+    return any(token in src for token in DSL_FLAG_TOKENS)
+
+
+def flag_instructions_from_sim(sim: Simulator) -> list:
+    """Return dispatched flag instructions from all actor streams."""
+    flags = []
+    for actor in sim.actors:
+        flags.extend(i for i in actor.instructions if i.kind in FLAG_KINDS)
+    return flags
+
+
+def _execution_guard_violations(path: str, flat_instrs: list, trace: list) -> list:
+    if not dsl_mentions_flag_calls(path):
+        return []
+
+    flag_instrs = [instr for instr in flat_instrs if instr.kind in FLAG_KINDS]
+    if not flag_instrs:
+        from ..model.ir import Violation
+        return [Violation(
+            rule_id="DSL_EXECUTION", severity="ERROR", line=0,
+            message=(
+                "DSL source contains flag calls but execution dispatched 0 "
+                "flag instructions; this is an empty-execution fake pass"
+            ),
+            suggestion=(
+                "check auto-invoke arguments and swallowed exceptions in the "
+                "DSL fixture"
+            ),
+        )]
+
+    if not trace:
+        from ..model.ir import Violation
+        return [Violation(
+            rule_id="DSL_EXECUTION", severity="ERROR", line=0,
+            message=(
+                f"DSL dispatched {len(flag_instrs)} flag instructions but "
+                "produced 0 runtime trace events"
+            ),
+            suggestion="check whether all actors were filtered out or blocked before issuing flags",
+        )]
+
+    return []
+
+
 def _make_globals(path: str) -> dict:
     """Build globals for exec: v2 builtins + standard builtins."""
     g = {
@@ -191,6 +253,7 @@ def run_dsl(path: str, arch_key: Optional[str] = None,
     violations = run_rules(trace, sim=sim, arch=arch,
                            instructions=instructions,
                            flat_instructions=flat_instrs)
+    violations.extend(_execution_guard_violations(path, flat_instrs, trace))
     if deadlock_err:
         from ..model.ir import Violation
         violations.append(Violation(

@@ -25,6 +25,124 @@ class _State:
 _S = _State()
 
 
+class _DummyValue:
+    """Absorbing placeholder for stripped tensor arguments in DSL fixtures."""
+
+    shape = (1,)
+
+    def __int__(self):
+        return 1
+
+    __index__ = __int__
+
+    def __bool__(self):
+        return True
+
+    def __len__(self):
+        return 1
+
+    def __iter__(self):
+        yield self
+
+    def __getitem__(self, _key):
+        return self
+
+    def __setitem__(self, _key, _value):
+        return None
+
+    def __getattr__(self, _name):
+        return self
+
+    def __call__(self, *_args, **_kwargs):
+        return self
+
+    def item(self):
+        return 1
+
+    def float(self):
+        return self
+
+    def long(self):
+        return self
+
+    def view(self, *_args, **_kwargs):
+        return self
+
+    def reshape(self, *_args, **_kwargs):
+        return self
+
+    def contiguous(self):
+        return self
+
+    def to(self, *_args, **_kwargs):
+        return self
+
+    def npu(self):
+        return self
+
+    def clamp(self, *_args, **_kwargs):
+        return self
+
+    def unsqueeze(self, *_args, **_kwargs):
+        return self
+
+    def masked_fill(self, *_args, **_kwargs):
+        return self
+
+    def __add__(self, _other):
+        return self
+
+    __radd__ = __add__
+
+    def __sub__(self, _other):
+        return self
+
+    __rsub__ = __sub__
+
+    def __mul__(self, _other):
+        return self
+
+    __rmul__ = __mul__
+
+    def __truediv__(self, _other):
+        return self
+
+    __rtruediv__ = __truediv__
+
+    def __floordiv__(self, _other):
+        return 1
+
+    __rfloordiv__ = __floordiv__
+
+    def __mod__(self, _other):
+        return 0
+
+    __rmod__ = __mod__
+
+    def __pow__(self, _other):
+        return self
+
+    __rpow__ = __pow__
+
+    def __matmul__(self, _other):
+        return self
+
+    def __lt__(self, _other):
+        return True
+
+    def __le__(self, _other):
+        return True
+
+    def __gt__(self, _other):
+        return True
+
+    def __ge__(self, _other):
+        return True
+
+
+DUMMY = _DummyValue()
+
+
 def _reset():
     _S.instructions.clear()
     _S.scope_stack.clear()

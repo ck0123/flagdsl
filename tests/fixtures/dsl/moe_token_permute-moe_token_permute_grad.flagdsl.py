@@ -1,8 +1,10 @@
 from v2.runtime.builtins import *
+import math
 
 CAL_DTYPE = 'float32'
 CAST_LOW2HIGH = 'CAST_NONE'
 CAST_HIGH2LOW = 'CAST_RINT'
+idx_ub = DUMMY
 def _build_gather_reduce_kernel_cast_group_pipelined(num_tokens, topK, hidden_size, E, padded_E, actual_cores, tokens_per_core, TILE_H, HALF_H, BATCH_T, n_batches, dtype, idx_dtype):
     stages = 2
     def _build(num_tokens, topK, hidden_size, E, padded_E, actual_cores, tokens_per_core, TILE_H, HALF_H, BATCH_T, n_batches, dtype, idx_dtype, stages):
@@ -48,7 +50,12 @@ def _build_gather_reduce_kernel_cast_group_pipelined(num_tokens, topK, hidden_si
                     WAIT_FLAG('v', 'mte2', 0)
                     WAIT_FLAG('v', 'mte2', 1)
                     WAIT_FLAG('mte3', 'v', 0)
-        moe_token_permute_grad()  # auto-invoke to trigger flag recording
+        moe_token_permute_grad(DUMMY, DUMMY, DUMMY)  # auto-invoke to trigger flag recording
+    _build(
+        num_tokens, topK, hidden_size, E, padded_E, actual_cores,
+        tokens_per_core, TILE_H, HALF_H, BATCH_T, n_batches, dtype,
+        idx_dtype, stages,
+    )
 def _build_gather_reduce_kernel_cast_pipelined(num_tokens, topK, hidden_size, E, padded_E, actual_cores, tokens_per_core, TILE_H, HALF_H, BATCH_T, n_batches, dtype, idx_dtype):
     stages = 8
     total_iters_per_batch = BATCH_T * topK
@@ -109,7 +116,12 @@ def _build_gather_reduce_kernel_cast_pipelined(num_tokens, topK, hidden_size, E,
                     WAIT_FLAG('v', 'mte2', 6)
                     WAIT_FLAG('v', 'mte2', 7)
                     WAIT_FLAG('mte3', 'v', 0)
-        moe_token_permute_grad()  # auto-invoke to trigger flag recording
+        moe_token_permute_grad(DUMMY, DUMMY, DUMMY)  # auto-invoke to trigger flag recording
+    _build(
+        num_tokens, topK, hidden_size, E, padded_E, actual_cores,
+        tokens_per_core, TILE_H, HALF_H, BATCH_T, n_batches, dtype,
+        idx_dtype, stages, total_iters_per_batch,
+    )
 def _build_gather_reduce_kernel_cast(num_tokens, topK, hidden_size, E, padded_E, actual_cores, tokens_per_core, n_htiles, TILE_H, BATCH_T, n_batches, dtype, idx_dtype):
     HALF_H = TILE_H // 2
     dtype_bytes = 4 if dtype in ('float32', 'float') else 2
@@ -154,7 +166,12 @@ def _build_gather_reduce_kernel_cast(num_tokens, topK, hidden_size, E, padded_E,
                                 pass  # stripped: T.tile.cast(out_buf, acc_buf, CAST_HIGH2LOW, HALF_H)
                                 PIPE_BARRIER('v')
                                 PIPE_BARRIER('mte3')
-        moe_token_permute_grad()  # auto-invoke to trigger flag recording
+        moe_token_permute_grad(DUMMY, DUMMY, DUMMY)  # auto-invoke to trigger flag recording
+    _build(
+        num_tokens, topK, hidden_size, E, padded_E, actual_cores,
+        tokens_per_core, n_htiles, TILE_H, HALF_H, BATCH_T, n_batches,
+        dtype, idx_dtype, LANES_PER_ITER, n_iters, rem,
+    )
 def _build_gather_reduce_kernel_nocast(num_tokens, topK, hidden_size, E, padded_E, actual_cores, tokens_per_core, n_htiles, TILE_H, BATCH_T, n_batches, dtype, idx_dtype):
     def _build(num_tokens, topK, hidden_size, E, padded_E, actual_cores, tokens_per_core, n_htiles, TILE_H, BATCH_T, n_batches, dtype, idx_dtype):
         def moe_token_permute_grad(perm_grad_gm, sorted_idx_gm, input_grad_gm):
@@ -187,7 +204,12 @@ def _build_gather_reduce_kernel_nocast(num_tokens, topK, hidden_size, E, padded_
                             if remainder == 1:
                                 src_last = idx_ub[0, tk_off + topK - 1]
                                 pass  # stripped: T.tile.add(acc_buf, acc_buf, row_buf0)
-        moe_token_permute_grad()  # auto-invoke to trigger flag recording
+        moe_token_permute_grad(DUMMY, DUMMY, DUMMY)  # auto-invoke to trigger flag recording
+    _build(
+        num_tokens, topK, hidden_size, E, padded_E, actual_cores,
+        tokens_per_core, n_htiles, TILE_H, BATCH_T, n_batches, dtype,
+        idx_dtype,
+    )
 def _compile_gather_reduce(num_tokens, topK, hidden_size, E, NUM_CORES, TILE_H, dtype, idx_dtype):
     ALIGN_BYTES = 32
     dtype_bytes = 4 if dtype in ('float32', 'float') else 2
@@ -273,3 +295,5 @@ def test_permute_grad():
         pass  # stripped: print('Test failed! The precision is not correct!')
     pass  # stripped: print(f"{'=' * 65}")
 
+
+_compile_gather_reduce(1, 8, 64, 4, 1, 64, 'float16', 'int32')
